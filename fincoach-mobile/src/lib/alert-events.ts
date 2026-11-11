@@ -1,6 +1,7 @@
 import { createIdempotentAlert, ensureNotificationPreferences } from './alerts';
-import { buildBudgetDedupeKey, buildSavingsDedupeKey, getCrossedBudgetThreshold, getCrossedSavingsMilestones, getReachedBudgetThreshold } from './alerts-domain';
+import { DEFAULT_BUDGET_WARNING_PERCENT, buildBudgetDedupeKey, buildSavingsDedupeKey, getCrossedBudgetThreshold, getCrossedSavingsMilestones, getReachedBudgetThreshold } from './alerts-domain';
 import { fetchBudgetMonth } from './budget';
+import { loadBudgetWarningPercent } from './budget-warning-setting';
 import { fetchTransactions } from './transactions';
 import type { AlertRecord, AlertWriteInput, BudgetMonthData, NotificationPreferences, SavingsGoal, TransactionWithCategory } from './types';
 
@@ -9,6 +10,8 @@ type BudgetEventDependencies = {
   fetchTransactions: (userId: string) => Promise<TransactionWithCategory[]>;
   fetchBudgetMonth: (userId: string, month: string) => Promise<BudgetMonthData>;
   createAlert: (userId: string, input: AlertWriteInput) => Promise<AlertRecord>;
+  /** Phone-only setting; missing means the default 80%. */
+  fetchWarningPercent?: (userId: string) => Promise<number>;
 };
 
 type SavingsEventDependencies = Pick<BudgetEventDependencies, 'fetchPreferences' | 'createAlert'>;
@@ -18,6 +21,7 @@ const defaultDependencies: BudgetEventDependencies = {
   fetchTransactions,
   fetchBudgetMonth,
   createAlert: createIdempotentAlert,
+  fetchWarningPercent: loadBudgetWarningPercent,
 };
 
 function transactionMonth(item: TransactionWithCategory) {
@@ -36,6 +40,14 @@ function amountForCategory(item: TransactionWithCategory | null, month: string, 
   return item && isExpense(item) && transactionMonth(item) === month && item.category_id === categoryId ? item.amount : 0;
 }
 
+async function readWarningPercent(userId: string, dependencies: BudgetEventDependencies) {
+  try {
+    return (await dependencies.fetchWarningPercent?.(userId)) ?? DEFAULT_BUDGET_WARNING_PERCENT;
+  } catch {
+    return DEFAULT_BUDGET_WARNING_PERCENT;
+  }
+}
+
 function budgetAlertInput(input: {
   budgetId: string | null;
   categoryLimitId: number | null;
@@ -46,6 +58,7 @@ function budgetAlertInput(input: {
   scope: 'overall' | 'category';
   sourceId: string | number;
   threshold: 'warning' | 'exceeded';
+  warningPercent: number;
 }): AlertWriteInput {
   const percentage = Math.round((input.currentUsed / input.limit) * 100);
   const subject = input.scope === 'category' ? `${input.categoryName ?? 'Category'} limit` : 'Monthly budget';
@@ -62,7 +75,7 @@ function budgetAlertInput(input: {
     savings_goal_id: null,
     reminder_id: null,
     source_data: { month: input.month, scope: input.scope, categoryName: input.categoryName ?? null },
-    dedupe_key: buildBudgetDedupeKey({ scope: input.scope, sourceId: input.sourceId, month: input.month, threshold: input.threshold, limit: input.limit }),
+    dedupe_key: buildBudgetDedupeKey({ scope: input.scope, sourceId: input.sourceId, month: input.month, threshold: input.threshold, limit: input.limit, warningPercent: input.warningPercent }),
     scheduled_for: null,
   };
 }
@@ -76,6 +89,7 @@ export async function emitBudgetAlertsAfterTransactionChange(
 ): Promise<AlertWriteInput[]> {
   const preferences = await dependencies.fetchPreferences(userId);
   if (!preferences.budget_enabled || (!isExpense(previousTransaction) && !isExpense(currentTransaction))) return [];
+  const warningPercent = await readWarningPercent(userId, dependencies);
 
   const months = new Set<string>();
   if (isExpense(previousTransaction)) months.add(transactionMonth(previousTransaction!));
@@ -90,9 +104,9 @@ export async function emitBudgetAlertsAfterTransactionChange(
     const previousOverall = currentOverall - amountForMonth(currentTransaction, month) + amountForMonth(previousTransaction, month);
 
     if (budget.monthlyBudget) {
-      const threshold = getCrossedBudgetThreshold(previousOverall, currentOverall, budget.monthlyBudget.limit_amount);
+      const threshold = getCrossedBudgetThreshold(previousOverall, currentOverall, budget.monthlyBudget.limit_amount, warningPercent);
       if (threshold) {
-        const alert = budgetAlertInput({ budgetId: budget.monthlyBudget.id, categoryLimitId: null, currentUsed: currentOverall, limit: budget.monthlyBudget.limit_amount, month, scope: 'overall', sourceId: budget.monthlyBudget.id, threshold });
+        const alert = budgetAlertInput({ budgetId: budget.monthlyBudget.id, categoryLimitId: null, currentUsed: currentOverall, limit: budget.monthlyBudget.limit_amount, month, scope: 'overall', sourceId: budget.monthlyBudget.id, threshold, warningPercent });
         await dependencies.createAlert(userId, alert);
         created.push(alert);
       }
@@ -106,10 +120,10 @@ export async function emitBudgetAlertsAfterTransactionChange(
       if (!limit) continue;
       const currentUsed = monthTransactions.filter((item) => item.category_id === categoryId).reduce((sum, item) => sum + item.amount, 0);
       const previousUsed = currentUsed - amountForCategory(currentTransaction, month, categoryId) + amountForCategory(previousTransaction, month, categoryId);
-      const threshold = getCrossedBudgetThreshold(previousUsed, currentUsed, limit.amount);
+      const threshold = getCrossedBudgetThreshold(previousUsed, currentUsed, limit.amount, warningPercent);
       if (!threshold) continue;
       const categoryName = budget.categories.find((item) => item.id === categoryId)?.name;
-      const alert = budgetAlertInput({ budgetId: budget.monthlyBudget?.id ?? null, categoryLimitId: limit.id, categoryName, currentUsed, limit: limit.amount, month, scope: 'category', sourceId: limit.id, threshold });
+      const alert = budgetAlertInput({ budgetId: budget.monthlyBudget?.id ?? null, categoryLimitId: limit.id, categoryName, currentUsed, limit: limit.amount, month, scope: 'category', sourceId: limit.id, threshold, warningPercent });
       await dependencies.createAlert(userId, alert);
       created.push(alert);
     }
@@ -118,7 +132,7 @@ export async function emitBudgetAlertsAfterTransactionChange(
 }
 
 /**
- * A newly set or changed limit can already be at 80% or over. No later transaction
+ * A newly set or changed limit can already be at the warning % or over. No later transaction
  * "crosses" it in that case, so the month is evaluated as it stands when the budget is saved.
  */
 export async function emitBudgetAlertsAfterBudgetChange(
@@ -128,6 +142,7 @@ export async function emitBudgetAlertsAfterBudgetChange(
 ): Promise<AlertWriteInput[]> {
   const preferences = await dependencies.fetchPreferences(userId);
   if (!preferences.budget_enabled) return [];
+  const warningPercent = await readWarningPercent(userId, dependencies);
 
   const [transactions, budget] = await Promise.all([dependencies.fetchTransactions(userId), dependencies.fetchBudgetMonth(userId, month)]);
   const monthTransactions = transactions.filter((item) => isExpense(item) && transactionMonth(item) === month);
@@ -135,9 +150,9 @@ export async function emitBudgetAlertsAfterBudgetChange(
 
   if (budget.monthlyBudget) {
     const used = monthTransactions.reduce((sum, item) => sum + item.amount, 0);
-    const threshold = getReachedBudgetThreshold(used, budget.monthlyBudget.limit_amount);
+    const threshold = getReachedBudgetThreshold(used, budget.monthlyBudget.limit_amount, warningPercent);
     if (threshold) {
-      const alert = budgetAlertInput({ budgetId: budget.monthlyBudget.id, categoryLimitId: null, currentUsed: used, limit: budget.monthlyBudget.limit_amount, month, scope: 'overall', sourceId: budget.monthlyBudget.id, threshold });
+      const alert = budgetAlertInput({ budgetId: budget.monthlyBudget.id, categoryLimitId: null, currentUsed: used, limit: budget.monthlyBudget.limit_amount, month, scope: 'overall', sourceId: budget.monthlyBudget.id, threshold, warningPercent });
       await dependencies.createAlert(userId, alert);
       created.push(alert);
     }
@@ -145,10 +160,10 @@ export async function emitBudgetAlertsAfterBudgetChange(
 
   for (const limit of budget.categoryLimits) {
     const used = monthTransactions.filter((item) => item.category_id === limit.category_id).reduce((sum, item) => sum + item.amount, 0);
-    const threshold = getReachedBudgetThreshold(used, limit.amount);
+    const threshold = getReachedBudgetThreshold(used, limit.amount, warningPercent);
     if (!threshold) continue;
     const categoryName = budget.categories.find((item) => item.id === limit.category_id)?.name;
-    const alert = budgetAlertInput({ budgetId: budget.monthlyBudget?.id ?? null, categoryLimitId: limit.id, categoryName, currentUsed: used, limit: limit.amount, month, scope: 'category', sourceId: limit.id, threshold });
+    const alert = budgetAlertInput({ budgetId: budget.monthlyBudget?.id ?? null, categoryLimitId: limit.id, categoryName, currentUsed: used, limit: limit.amount, month, scope: 'category', sourceId: limit.id, threshold, warningPercent });
     await dependencies.createAlert(userId, alert);
     created.push(alert);
   }
