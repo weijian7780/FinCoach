@@ -11,6 +11,8 @@ export type GeneratedExportFile = {
 export type CurrentGeneratedExport = GeneratedExportFile & {
   fileName: string;
   format: 'csv' | 'pdf';
+  /** The account that generated the file; no other account may see or share it. */
+  ownerId?: string;
 };
 
 let currentExport: CurrentGeneratedExport | null = null;
@@ -30,8 +32,16 @@ export function setCurrentExport(file: CurrentGeneratedExport, platform: ExportF
   currentExport = file;
 }
 
-export function getCurrentExport() {
-  return currentExport;
+/** Pass the signed-in user's id to get only an export that account made. */
+export function getCurrentExport(ownerId?: string | null) {
+  if (ownerId === undefined) return currentExport;
+  return ownerId && currentExport?.ownerId === ownerId ? currentExport : null;
+}
+
+/** Deletes a held export that belongs to anyone other than this user (or to
+ * nobody signed in), e.g. after sign-out or switching accounts. */
+export function clearCurrentExportUnlessOwner(ownerId: string | null, platform: ExportFilePlatform = defaultPlatform) {
+  if (currentExport && (!ownerId || currentExport.ownerId !== ownerId)) clearCurrentExport(platform);
 }
 
 export function clearCurrentExport(platform: ExportFilePlatform = defaultPlatform) {
@@ -50,6 +60,8 @@ export type ExportFilePlatform = {
     options: { mimeType: string; dialogTitle: string },
   ) => Promise<void>;
   remove: (uri: string) => void;
+  /** Android may clear the cache while the app is open. */
+  exists?: (uri: string) => boolean;
 };
 
 function exportDirectory() {
@@ -90,6 +102,9 @@ const defaultPlatform: ExportFilePlatform = {
   remove(uri) {
     const file = new File(uri);
     if (file.exists) file.delete();
+  },
+  exists(uri) {
+    return new File(uri).exists;
   },
 };
 
@@ -140,6 +155,9 @@ export async function shareExportFile(
 ) {
   if (!(await platform.isSharingAvailable())) {
     throw new Error('Sharing is not available on this device.');
+  }
+  if (platform.exists && !platform.exists(file.uri)) {
+    throw new Error('This export file is no longer on the device. Generate the export again.');
   }
   await platform.share(file.uri, {
     mimeType: file.mimeType,

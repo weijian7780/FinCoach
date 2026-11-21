@@ -1,6 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { router, useNavigation } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -8,12 +8,20 @@ import { formatBackupSize } from '@/components/export-backup/export-backup-compo
 import { AppText as Text } from '@/components/ui/app-text';
 import { appDialog } from '@/components/ui/app-dialog';
 import { authColors, authFont } from '@/constants/auth-theme';
+import { useAuth } from '@/lib/auth-context';
+import { formatExportBackupError } from '@/lib/export-backup-domain';
 import { clearCurrentExport, getCurrentExport, shareExportFile } from '@/lib/export-files';
 
 export default function ExportSuccessScreen() {
   const insets = useSafeAreaInsets();
-  const file = getCurrentExport();
+  const { session } = useAuth();
+  const navigation = useNavigation();
+  // Only the account that made the export may see or share it.
+  const file = getCurrentExport(session?.user.id ?? null);
   const [sharing, setSharing] = useState(false);
+
+  // Leaving this screen any way (Done, Android Back, swipe) deletes the temporary file.
+  useEffect(() => navigation.addListener('beforeRemove', () => clearCurrentExport()), [navigation]);
 
   async function share() {
     if (!file || sharing) return;
@@ -21,7 +29,7 @@ export default function ExportSuccessScreen() {
     try {
       await shareExportFile(file);
     } catch (error) {
-      appDialog.open('Could not share export', error instanceof Error ? error.message : 'Sharing failed.');
+      appDialog.open('Could not share export', formatExportBackupError(error, 'Sharing failed.'));
     } finally {
       setSharing(false);
     }
@@ -29,7 +37,9 @@ export default function ExportSuccessScreen() {
 
   function done() {
     clearCurrentExport();
-    router.replace('/export-backup' as never);
+    // Going back avoids stacking a second Export & Backup screen.
+    if (router.canGoBack()) router.back();
+    else router.replace('/export-backup' as never);
   }
 
   return (

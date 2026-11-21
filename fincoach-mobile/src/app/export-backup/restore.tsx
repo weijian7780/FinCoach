@@ -1,6 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { router, useFocusEffect, useNavigation } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -9,6 +9,7 @@ import { AppText as Text } from '@/components/ui/app-text';
 import { appDialog } from '@/components/ui/app-dialog';
 import { authColors, authFont } from '@/constants/auth-theme';
 import { downloadAndValidateBackup } from '@/lib/backup-orchestrator';
+import { formatExportBackupError } from '@/lib/export-backup-domain';
 import { deleteBackup, downloadBackupObject, fetchBackups, restoreFinancialBackup, RestoreOutcomeUnknownError, updateBackupRecord } from '@/lib/export-backup';
 import { useAuth } from '@/lib/auth-context';
 import type { BackupRecord, FinancialBackupDocument } from '@/lib/types';
@@ -24,6 +25,14 @@ export default function RestoreBackupScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [previewing, setPreviewing] = useState(false);
+  const navigation = useNavigation();
+  // Refs, not state, so a fast second tap is blocked before the next render.
+  const busy = useRef<'previewing' | 'restoring' | 'deleting' | null>(null);
+
+  // Leaving mid-restore would hide its result, so Back waits until it finishes.
+  useEffect(() => navigation.addListener('beforeRemove', (event) => {
+    if (busy.current === 'restoring') event.preventDefault();
+  }), [navigation]);
 
   const load = useCallback(async (refresh = false) => {
     if (!userId) return;
@@ -35,11 +44,12 @@ export default function RestoreBackupScreen() {
       for (const record of history.filter(item => item.cleanup_warning === 'Deletion pending')) {
         await deleteBackup(record).catch(() => undefined);
       }
-      const records = history.filter((record) => record.status === 'completed' && Boolean(record.storage_path));
+      const records = history.filter((record) => record.status === 'completed' && Boolean(record.storage_path) &&
+        record.cleanup_warning !== 'Deletion pending');
       setBackups(records);
       setSelectedId((current) => records.some((record) => record.id === current) ? current : records[0]?.id ?? null);
     } catch (error) {
-      appDialog.open('Could not load backups', error instanceof Error ? error.message : 'Check your connection and retry.');
+      appDialog.open('Could not load backups', formatExportBackupError(error, 'Check your connection and retry.'));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -50,7 +60,8 @@ export default function RestoreBackupScreen() {
 
   async function confirmRestore() {
     const selected = backups.find((backup) => backup.id === selectedId);
-    if (!selected || !userId || previewing || restoring || !selected.storage_path) return;
+    if (!selected || !userId || busy.current || !selected.storage_path) return;
+    busy.current = 'previewing';
     setPreviewing(true);
     try {
     const blob = await downloadBackupObject(selected.storage_path);
@@ -74,14 +85,16 @@ export default function RestoreBackupScreen() {
       ],
     );
     } catch (error) {
-      appDialog.open('Backup preview unavailable', error instanceof Error ? error.message : 'Check your connection and retry.');
+      appDialog.open('Backup preview unavailable', formatExportBackupError(error, 'Check your connection and retry.'));
     } finally {
+      if (busy.current === 'previewing') busy.current = null;
       setPreviewing(false);
     }
   }
 
   async function executeRestore(selected: BackupRecord, document: FinancialBackupDocument) {
-    if (!userId || restoring || !selected.storage_path) return;
+    if (!userId || busy.current || !selected.storage_path) return;
+    busy.current = 'restoring';
     setRestoring(true);
     let committed = false;
     try {
@@ -90,6 +103,7 @@ export default function RestoreBackupScreen() {
       committed = true;
       await refreshProfile();
       await load(true);
+      busy.current = null;
       appDialog.open('Restore completed', 'Your financial records were restored. Saved attachments are available from their restored records.', [
         { text: 'OK', onPress: () => router.back() },
       ]);
@@ -101,25 +115,31 @@ export default function RestoreBackupScreen() {
         appDialog.open('Restore status unconfirmed', error.message);
       } else {
         await updateBackupRecord(selected.id, userId, { last_restore_status: 'failed' }).catch(() => undefined);
-        appDialog.open('Restore blocked', error instanceof Error ? error.message : 'The backup could not be restored.');
+        appDialog.open('Restore blocked', formatExportBackupError(error, 'The backup could not be restored.'));
       }
     } finally {
+      if (busy.current === 'restoring') busy.current = null;
       setRestoring(false);
     }
   }
 
   function confirmDelete(record: BackupRecord) {
+    if (busy.current) return;
     appDialog.open('Delete cloud backup?', 'This permanently deletes the selected backup file and its history record.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
+          if (busy.current) return;
+          busy.current = 'deleting';
           try {
             await deleteBackup(record);
             await load(true);
           } catch (error) {
-            appDialog.open('Delete failed', error instanceof Error ? error.message : 'The backup could not be deleted.');
+            appDialog.open('Delete failed', formatExportBackupError(error, 'The backup could not be deleted.'));
+          } finally {
+            if (busy.current === 'deleting') busy.current = null;
           }
         },
       },
@@ -129,7 +149,7 @@ export default function RestoreBackupScreen() {
   return (
     <View style={styles.screen}>
       <View style={[styles.topBar, { paddingTop: insets.top + 8 }]}>
-        <Pressable accessibilityLabel="Go back" hitSlop={8} onPress={() => router.back()} style={styles.roundButton}>
+        <Pressable accessibilityLabel="Go back" hitSlop={8} onPress={() => busy.current !== 'restoring' && router.back()} style={styles.roundButton}>
           <MaterialIcons name="arrow-back" size={24} color={authColors.onSurface} />
         </Pressable>
         <Text style={styles.heading}>Restore from backup</Text>

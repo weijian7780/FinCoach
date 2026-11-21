@@ -9,6 +9,7 @@ import { AppState } from 'react-native';
 import { deactivateDevice } from '@/lib/alerts';
 import { runEligibleAutomaticBackup } from '@/lib/backup-orchestrator';
 import { googleAuthWebClientId, isGoogleOAuthConfigured, isSupabaseConfigured } from '@/lib/env';
+import { clearCurrentExportUnlessOwner } from '@/lib/export-files';
 import { getCurrentExpoPushToken, setCurrentExpoPushToken } from '@/lib/notification-platform';
 import { ensureProfile, fetchProfile, updateProfileRow } from '@/lib/profile';
 import { supabase } from '@/lib/supabase';
@@ -77,6 +78,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // switched, user deleted, token revoked) instead of reacting to a downstream FK error.
     const { data: cached } = await supabase.auth.getSession();
     if (!cached.session) {
+      clearCurrentExportUnlessOwner(null);
       setSession(null);
       setProfile(null);
       return;
@@ -89,6 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // The server rejected the token (invalid / expired / user no longer exists).
       // This is the only case where we clear the session.
       await supabase.auth.signOut({ scope: 'local' });
+      clearCurrentExportUnlessOwner(null);
       setSession(null);
       setProfile(null);
       return;
@@ -119,6 +122,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refreshProfile().finally(() => setLoading(false));
 
     const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      // A held export file belongs to one account; drop it on sign-out or account switch.
+      // Token refreshes keep the same user id, so they leave it alone.
+      clearCurrentExportUnlessOwner(nextSession?.user.id ?? null);
       setSession(nextSession);
       if (!nextSession) {
         setProfile(null);
@@ -323,6 +329,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
     }
     await supabase.auth.signOut();
+    clearCurrentExportUnlessOwner(null);
     setCurrentExpoPushToken(null);
     setProfile(null);
     setSession(null);
