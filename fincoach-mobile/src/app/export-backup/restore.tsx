@@ -8,9 +8,10 @@ import { BackupCard, formatBackupDate } from '@/components/export-backup/export-
 import { AppText as Text } from '@/components/ui/app-text';
 import { appDialog } from '@/components/ui/app-dialog';
 import { authColors, authFont } from '@/constants/auth-theme';
-import { downloadAndValidateBackup } from '@/lib/backup-orchestrator';
+import { downloadAndValidateBackup, repairMissingAttachments } from '@/lib/backup-orchestrator';
+import { removeReplacedPhotos } from '@/lib/backup-repair';
 import { formatExportBackupError } from '@/lib/export-backup-domain';
-import { deleteBackup, downloadBackupObject, fetchBackups, restoreFinancialBackup, RestoreOutcomeUnknownError, updateBackupRecord } from '@/lib/export-backup';
+import { deleteBackup, downloadBackupObject, fetchBackups, fetchBackupSourceData, restoreFinancialBackup, RestoreOutcomeUnknownError, updateBackupRecord } from '@/lib/export-backup';
 import { useAuth } from '@/lib/auth-context';
 import type { BackupRecord, FinancialBackupDocument } from '@/lib/types';
 import { backupCounts } from '@/lib/backup-v2-domain';
@@ -98,9 +99,22 @@ export default function RestoreBackupScreen() {
     setRestoring(true);
     let committed = false;
     try {
+      // Remembered so the photos this restore replaces can be tidied up afterwards.
+      const before = document.schemaVersion === 2 ? await fetchBackupSourceData(userId).catch(() => null) : null;
       await updateBackupRecord(selected.id, userId, { last_restore_status: 'processing' });
       await restoreFinancialBackup(selected.id, document);
       committed = true;
+      // Upkeep only: if it fails, the restore itself is still complete.
+      if (document.schemaVersion === 1) {
+        // Old-format backups saved only links to photos, so repair any link whose photo is already gone.
+        await repairMissingAttachments(userId).catch((error) => {
+          console.warn('Missing photos will be repaired at the next backup.', error);
+        });
+      } else if (before) {
+        await removeReplacedPhotos(userId, before, document).catch((error) => {
+          console.warn('The replaced photos were left in storage.', error);
+        });
+      }
       await refreshProfile();
       await load(true);
       busy.current = null;

@@ -26,9 +26,23 @@ export async function hashAttachment(bytes: ArrayBuffer) {
   return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** A record points to a file that is no longer in Storage. */
+export class MissingAttachmentError extends Error {}
+
+/** True only when Storage clearly says the file does not exist. An expired login
+ * also answers 404 ("Bucket not found") and a lost connection has no code, so
+ * neither is ever mistaken for a missing file. */
+export function isMissingFileError(error: unknown) {
+  const { statusCode, message } = (error ?? {}) as { statusCode?: unknown; message?: unknown };
+  return String(statusCode) === '404' && /object not found/i.test(String(message));
+}
+
 async function downloaded(bucket: string, path: string, client: ExportBackupDataClient) {
   const result = await client.storage.from(bucket).download(path);
-  if (result.error || !result.data) throw new Error(`Required attachment is unavailable: ${bucket}/${path}`);
+  if (result.error || !result.data) {
+    const message = `Required attachment is unavailable: ${bucket}/${path}`;
+    throw isMissingFileError(result.error) ? new MissingAttachmentError(message) : new Error(message);
+  }
   return result.data as Blob;
 }
 

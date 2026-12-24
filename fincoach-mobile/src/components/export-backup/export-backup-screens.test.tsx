@@ -12,7 +12,8 @@ const fx = vi.hoisted(() => ({
   owner: 'owner-a', profile: { auto_backup_enabled: true },
   fetchBackups: vi.fn(), reconcile: vi.fn(), updatePreference: vi.fn(), refreshProfile: vi.fn(),
   createExport: vi.fn(), updateExport: vi.fn(), contents: vi.fn(), source: vi.fn(),
-  deleteBackup: vi.fn(), downloadBackup: vi.fn(),
+  deleteBackup: vi.fn(), downloadBackup: vi.fn(), backUp: vi.fn(), openBackup: vi.fn(), repairLinks: vi.fn(),
+  inUse: vi.fn(), tidyUp: vi.fn(),
   dialog: vi.fn(), share: vi.fn(), files: new Map<string, string>(),
   router: { back: vi.fn(), push: vi.fn(), replace: vi.fn(), canGoBack: vi.fn(() => true) },
   listeners: new Map<string, Listener[]>(),
@@ -48,12 +49,13 @@ vi.mock('@/components/export-backup/export-sheet', () => ({ ExportSheet: 'Export
 vi.mock('@/lib/auth-context', () => ({ useAuth: () => ({
   session: { user: { id: fx.owner } }, profile: fx.profile, refreshProfile: fx.refreshProfile,
 }) }));
-vi.mock('@/lib/backup-orchestrator', () => ({ performCloudBackup: vi.fn(), downloadAndValidateBackup: vi.fn() }));
+vi.mock('@/lib/backup-orchestrator', () => ({ performCloudBackup: fx.backUp, downloadAndValidateBackup: fx.openBackup, repairMissingAttachments: fx.repairLinks }));
+vi.mock('@/lib/backup-repair', () => ({ removeReplacedPhotos: fx.tidyUp }));
 vi.mock('@/lib/export-backup', () => ({
   createDataExport: fx.createExport, fetchBackups: fx.fetchBackups, fetchExportSourceData: fx.source,
   reconcileStaleRecords: fx.reconcile, saveExportContents: fx.contents,
   updateAutoBackupEnabled: fx.updatePreference, updateDataExport: fx.updateExport,
-  deleteBackup: fx.deleteBackup, downloadBackupObject: fx.downloadBackup,
+  deleteBackup: fx.deleteBackup, downloadBackupObject: fx.downloadBackup, fetchBackupSourceData: fx.inUse,
   restoreFinancialBackup: vi.fn(), updateBackupRecord: vi.fn(), RestoreOutcomeUnknownError: class extends Error {},
 }));
 vi.mock('expo-file-system', () => ({
@@ -94,6 +96,8 @@ beforeEach(() => {
     description: 'OWNER_A_PRIVATE_PURCHASE', amount: 15, category: { name: 'Food', type: 'expense' }, source: 'manual' }],
   monthlyBudgets: [], categoryLimits: [], savingsGoals: [], reports: [] });
   fx.deleteBackup.mockReset().mockResolvedValue(undefined); fx.downloadBackup.mockReset();
+  fx.backUp.mockReset().mockResolvedValue({}); fx.openBackup.mockReset(); fx.repairLinks.mockReset().mockResolvedValue(true);
+  fx.inUse.mockReset().mockResolvedValue('records before the restore'); fx.tidyUp.mockReset().mockResolvedValue(undefined);
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 afterEach(async () => {
@@ -245,4 +249,63 @@ test('restore shows the real message from a plain Supabase error', async () => {
   fx.fetchBackups.mockRejectedValue({ message: 'JWT expired', code: 'PGRST301' });
   await mount(<RestoreScreen />);
   expect(fx.dialog).toHaveBeenCalledWith('Could not load backups', 'JWT expired');
+});
+
+test('a second tap on Back up now does not start another backup', async () => {
+  const running = deferred<unknown>();
+  fx.backUp.mockReturnValue(running.promise);
+  await mount();
+  const backUpNow = () => renderer!.root.findAllByType('ActionCard' as never).find(n => n.props.title === 'Back up now')!.props.onPress;
+  const tap = backUpNow();
+  await act(async () => { tap(); tap(); });
+  await act(async () => running.resolve({}));
+  expect(fx.backUp).toHaveBeenCalledTimes(1);
+  expect(fx.dialog).toHaveBeenCalledTimes(1);
+  // The button works again once the first backup has finished.
+  await act(async () => backUpNow()());
+  expect(fx.backUp).toHaveBeenCalledTimes(2);
+});
+
+async function restoreVersion(schemaVersion: 1 | 2) {
+  fx.fetchBackups.mockResolvedValue([backup]);
+  fx.openBackup.mockResolvedValue({ schemaVersion, createdAt: '2026-10-08', data: {}, attachments: [] });
+  await mount(<RestoreScreen />);
+  await act(async () => renderer!.root.findAllByType('Pressable' as never).at(-1)!.props.onPress());
+  const restore = fx.dialog.mock.calls[0][2].find((b: { text: string }) => b.text === 'Restore backup');
+  await act(async () => restore.onPress());
+}
+
+const expectRestoreCompleted = () =>
+  expect(fx.dialog).toHaveBeenLastCalledWith('Restore completed', expect.stringContaining('were restored'), expect.anything());
+
+test('an old-format restore repairs photo links and removes no photos', async () => {
+  await restoreVersion(1);
+  expect(fx.repairLinks).toHaveBeenCalledWith('owner-a');
+  expect(fx.tidyUp).not.toHaveBeenCalled();
+  expectRestoreCompleted();
+});
+
+test('a new-format restore tidies up using the records from before the restore', async () => {
+  await restoreVersion(2);
+  expect(fx.tidyUp).toHaveBeenCalledWith('owner-a', 'records before the restore', expect.objectContaining({ schemaVersion: 2 }));
+  expect(fx.repairLinks).not.toHaveBeenCalled();
+  expectRestoreCompleted();
+});
+
+test('a failed repair or tidy-up does not turn a finished restore into an error', async () => {
+  fx.repairLinks.mockRejectedValue(new Error('offline'));
+  await restoreVersion(1);
+  expectRestoreCompleted();
+  await act(async () => renderer!.unmount());
+  fx.dialog.mockClear();
+  fx.tidyUp.mockRejectedValue(new Error('offline'));
+  await restoreVersion(2);
+  expectRestoreCompleted();
+});
+
+test('a restore still works when the photos in use could not be read first', async () => {
+  fx.inUse.mockRejectedValue(new Error('offline'));
+  await restoreVersion(2);
+  expect(fx.tidyUp).not.toHaveBeenCalled();
+  expectRestoreCompleted();
 });

@@ -31,7 +31,13 @@ import type {
   BackupAttachment,
 } from '@/lib/types';
 import { backupCounts } from './backup-v2-domain';
-import { captureBackupAttachments, removeBackupAttachmentCopies } from './backup-attachments';
+import {
+  captureBackupAttachments,
+  isMissingFileError,
+  MissingAttachmentError,
+  removeBackupAttachmentCopies,
+} from './backup-attachments';
+import { repairFileLinks } from './backup-repair';
 
 type BackupUpdates = Partial<BackupRecord>;
 
@@ -51,6 +57,7 @@ export type BackupOrchestratorDependencies = {
   cleanupAttachments?: (userId: string, backupId: string) => Promise<void>;
   removeUploadedObject?: (path: string) => Promise<void>;
   reconcileStale?: (userId: string, cutoffIso: string) => Promise<void>;
+  repairAttachments?: (userId: string) => Promise<boolean>;
 };
 
 const defaultDependencies: BackupOrchestratorDependencies = {
@@ -70,6 +77,7 @@ const defaultDependencies: BackupOrchestratorDependencies = {
   cleanupAttachments: removeBackupAttachmentCopies,
   removeUploadedObject: removeBackupObject,
   reconcileStale: reconcileStaleRecords,
+  repairAttachments: repairMissingAttachments,
 };
 
 function backupFileName(type: BackupType, date: Date) {
@@ -81,10 +89,49 @@ function exactArrayBuffer(bytes: Uint8Array) {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
+/** Repairs records that point to a file that is gone. True when nothing is missing any more. */
+export async function repairMissingAttachments(userId: string) {
+  return repairFileLinks(userId, {
+    source: await fetchBackupSourceData(userId),
+    fetchBackups: () => fetchBackups(userId),
+    async openBackup(record) {
+      let blob: Blob;
+      try {
+        blob = await downloadBackupObject(record.storage_path!);
+      } catch (error) {
+        if (isMissingFileError(error)) return null;
+        throw error;
+      }
+      // A damaged backup is skipped, so it cannot block the repair.
+      return downloadAndValidateBackup(record, userId, undefined, blob).catch(() => null);
+    },
+  });
+}
+
 export async function performCloudBackup(
   userId: string,
   type: BackupType,
   dependencies: BackupOrchestratorDependencies = defaultDependencies,
+) {
+  try {
+    return await attemptCloudBackup(userId, type, dependencies);
+  } catch (error) {
+    // One missing photo must not block every later backup. Repair the records that
+    // point to it, then try once more with a fresh copy of the data.
+    if (!(error instanceof MissingAttachmentError)) throw error;
+    const repaired = await dependencies.repairAttachments?.(userId).catch((repairError) => {
+      console.warn('Missing files could not be repaired yet.', repairError);
+      return false;
+    });
+    if (!repaired) throw error;
+    return attemptCloudBackup(userId, type, dependencies);
+  }
+}
+
+async function attemptCloudBackup(
+  userId: string,
+  type: BackupType,
+  dependencies: BackupOrchestratorDependencies,
 ) {
   const createdAt = dependencies.now();
   const record = await dependencies.createBackupRecord(

@@ -42,6 +42,7 @@ export default function ExportBackupScreen() {
   const [autoBackup, setAutoBackup] = useState(profile?.auto_backup_enabled ?? true);
   const [backups, setBackups] = useState<BackupRecord[]>([]);
   const generatingRef = useRef(false);
+  const backingUpRef = useRef(false);
   // Switch taps are saved one at a time, and only the newest tap is written.
   const preferenceQueue = useRef<Promise<void>>(Promise.resolve());
   const preferenceTap = useRef(0);
@@ -133,7 +134,9 @@ export default function ExportBackupScreen() {
   }
 
   async function createManualBackup() {
-    if (!userId || backingUp) return;
+    // A ref, not state, so a fast second tap cannot start a second backup.
+    if (!userId || backingUpRef.current) return;
+    backingUpRef.current = true;
     setBackingUp(true);
     try {
       await performCloudBackup(userId, 'manual');
@@ -142,6 +145,7 @@ export default function ExportBackupScreen() {
     } catch (error) {
       appDialog.open('Backup failed', errorMessage(error));
     } finally {
+      backingUpRef.current = false;
       setBackingUp(false);
     }
   }
