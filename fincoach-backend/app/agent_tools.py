@@ -1150,7 +1150,9 @@ class AgentToolExecutor:
             return forecast
         goals = self._savings_goals({})["goals"]
         plan_start = max(today, month_start - timedelta(days=1))
-        daily_surplus = (Decimal(forecast["projected_saveable"][2:]) / (next_month - month_start).days
+        # The forecast shows money as "RM1,071.43"; drop the comma before calculating.
+        daily_surplus = (Decimal(forecast["projected_saveable"][2:].replace(",", ""))
+                         / (next_month - month_start).days
                          if forecast["status"] == "ok" else None)
         weekly = ((daily_surplus * 7).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
                   if daily_surplus is not None else None)

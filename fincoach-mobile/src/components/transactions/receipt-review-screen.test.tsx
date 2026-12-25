@@ -2,10 +2,10 @@ import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import ReviewReceiptScreen from '@/app/transactions/review';
 
-const mocks = vi.hoisted(() => ({ draft: null as any, save: vi.fn(), clear: vi.fn(), replace: vi.fn() }));
+const mocks = vi.hoisted(() => ({ draft: null as any, save: vi.fn(), clear: vi.fn(), replace: vi.fn(), reset: vi.fn() }));
 vi.mock('@expo/vector-icons', () => ({ MaterialIcons: 'Icon' }));
 vi.mock('expo-image', () => ({ Image: 'Image' }));
-vi.mock('expo-router', () => ({ router: { replace: mocks.replace, back: vi.fn() } }));
+vi.mock('expo-router', () => ({ router: { replace: mocks.replace, back: vi.fn() }, useNavigation: () => ({ reset: mocks.reset }) }));
 vi.mock('react-native', () => ({ ActivityIndicator: 'ActivityIndicator', KeyboardAvoidingView: 'KeyboardAvoidingView',
   Platform: { OS: 'android' }, Pressable: 'Pressable', ScrollView: 'ScrollView', View: 'View' }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 24, bottom: 24 }) }));
@@ -56,5 +56,7 @@ test('Gemini results save without fallback acknowledgement and allow no line ite
   expect(tree.root.findAllByProps({ accessibilityRole: 'checkbox' })).toHaveLength(0);
   await act(async () => { saveButton().props.onPress(); });
   expect(mocks.save).toHaveBeenCalledTimes(1);
-  expect(mocks.replace).toHaveBeenCalledWith('/transactions');
+  // One copy of the app remains, showing the Transactions tab.
+  expect(mocks.reset).toHaveBeenCalledTimes(1);
+  expect(mocks.reset.mock.calls[0][0].routes).toEqual([{ name: '(app)', params: { screen: 'transactions', params: undefined } }]);
 });

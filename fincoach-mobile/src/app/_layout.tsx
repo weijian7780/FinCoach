@@ -42,8 +42,7 @@ export default function RootLayout() {
       <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
         <AuthProvider>
           <AppDialogProvider>
-            <AccountAccessGate>
-            <NotificationBootstrap />
+            <AccountAccessGate background={<NotificationBootstrap />}>
             <Stack
             screenOptions={{
               headerShown: false,

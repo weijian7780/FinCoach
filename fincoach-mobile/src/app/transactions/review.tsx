@@ -1,6 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, useNavigation } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,6 +18,7 @@ import { clearReceiptDraft, getReceiptDraft } from '@/lib/receipt-ocr';
 import { receiptInitialDate, receiptReviewWarnings } from '@/lib/receipt-review-domain';
 import { receiptSaveErrorMessage } from '@/lib/receipt-save-error';
 import { parseMoney } from '@/lib/savings-domain';
+import { showTab } from '@/lib/show-tab';
 import { validateTransactionInput } from '@/lib/transaction-domain';
 import { saveReceiptTransaction, fetchTransactionCategories, TransactionDraftConflictError } from '@/lib/transactions';
 import type { Category, ReceiptItemDraft } from '@/lib/types';
@@ -26,6 +27,7 @@ type EditableReceiptItem = Omit<ReceiptItemDraft, 'amount'> & { amount: string }
 
 export default function ReviewReceiptScreen() {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const draft = getReceiptDraft();
   const { session } = useAuth();
   const userId = session?.user.id;
@@ -64,13 +66,13 @@ export default function ReviewReceiptScreen() {
       const summary = summarizeBudgetAlerts(await emitBudgetAlertsAfterTransactionChange(userId!, null, saved));
       if (summary) await appDialog.open(summary.title, summary.message);
       clearReceiptDraft();
-      router.replace('/transactions' as never);
+      showTab(navigation, 'transactions');
     } catch {
       appDialog.open(
         'Receipt transaction saved',
         'The transaction is safe, but its budget alert could not synchronize. Retry the alert sync now?',
         [
-          { text: 'Continue', onPress: () => { clearReceiptDraft(); router.replace('/transactions' as never); } },
+          { text: 'Continue', onPress: () => { clearReceiptDraft(); showTab(navigation, 'transactions'); } },
           { text: 'Retry sync', onPress: () => void syncBudgetAlerts(saved) },
         ],
       );
