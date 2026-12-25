@@ -17,6 +17,7 @@ import {
 } from '@/constants/profile-options';
 import { useAuth } from '@/lib/auth-context';
 import { fetchCategories, fetchTrackedCategoryIds, setTrackedCategories } from '@/lib/finance';
+import { parseAllowance } from '@/lib/savings-domain';
 import type { Category } from '@/lib/types';
 
 const TOTAL_STEPS = 4;
@@ -79,7 +80,7 @@ export default function ProfileSetupScreen() {
     setSubmitting(true);
     const result = await updateProfile({
       full_name: fullName.trim(),
-      monthly_allowance: income ? Number(income) : null,
+      monthly_allowance: parseAllowance(income) ?? null,
       university: university.trim() || DEFAULT_UNIVERSITY,
       year_of_study: yearOfStudy,
       income_source: incomeSource,
@@ -114,6 +115,12 @@ export default function ProfileSetupScreen() {
   }
 
   function handleNext() {
+    // The amount is typed on this step, so an unreadable one is stopped here, beside its field.
+    if (step === 1 && parseAllowance(income) === undefined) {
+      setError('Enter a valid amount greater than RM 0.');
+      return;
+    }
+    setError(null);
     if (step < TOTAL_STEPS - 1) {
       setStep((current) => current + 1);
       return;
@@ -130,7 +137,7 @@ export default function ProfileSetupScreen() {
       <View style={{ paddingHorizontal: 20, paddingBottom: 8, gap: 16 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           {step > 0 ? (
-            <Pressable onPress={() => setStep((current) => current - 1)} hitSlop={8}>
+            <Pressable onPress={() => { setError(null); setStep((current) => current - 1); }} hitSlop={8}>
               <MaterialIcons name="arrow-back" size={24} color={authColors.onSurfaceVariant} />
             </Pressable>
           ) : null}

@@ -23,8 +23,6 @@ type DateFieldProps = {
 export function DateField({ error, helperText, label, leadingIcon, maximumDate, minimumDate, onChange, placeholder = 'Select date', value, variant = 'outlined' }: DateFieldProps) {
   const [showPicker, setShowPicker] = useState(false);
   const selectedDate = isoDateToLocalDate(value) ?? isoDateToLocalDate(minimumDate ?? '') ?? new Date();
-  const minDate = minimumDate ? isoDateToLocalDate(minimumDate) ?? undefined : undefined;
-  const maxDate = maximumDate ? isoDateToLocalDate(maximumDate) ?? undefined : undefined;
   const [visibleMonth, setVisibleMonth] = useState(
     () => new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1),
   );
@@ -38,10 +36,15 @@ export function DateField({ error, helperText, label, leadingIcon, maximumDate, 
     return day >= 1 && day <= daysInMonth ? day : null;
   });
 
+  // Limits are whole days ("2026-12-25"), never clock times, so today stays selectable all day.
+  function withinLimits(firstDay: string, lastDay = firstDay) {
+    return (!minimumDate || lastDay >= minimumDate) && (!maximumDate || firstDay <= maximumDate);
+  }
+
   function monthCanBeShown(candidate: Date) {
     const start = new Date(candidate.getFullYear(), candidate.getMonth(), 1);
     const end = new Date(candidate.getFullYear(), candidate.getMonth() + 1, 0);
-    return (!minDate || end >= minDate) && (!maxDate || start <= maxDate);
+    return withinLimits(todayIsoDate(start), todayIsoDate(end));
   }
 
   function moveMonth(offset: number) {
@@ -55,9 +58,9 @@ export function DateField({ error, helperText, label, leadingIcon, maximumDate, 
   }
 
   function selectDay(day: number) {
-    const date = new Date(year, month, day);
-    if ((minDate && date < minDate) || (maxDate && date > maxDate)) return;
-    onChange(todayIsoDate(date));
+    const isoDate = todayIsoDate(new Date(year, month, day));
+    if (!withinLimits(isoDate)) return;
+    onChange(isoDate);
     setShowPicker(false);
   }
 
@@ -133,9 +136,8 @@ export function DateField({ error, helperText, label, leadingIcon, maximumDate, 
             <View style={daysGridStyle}>
               {days.map((day, index) => {
                 if (day == null) return <View key={`empty-${index}`} style={dayCellStyle} />;
-                const date = new Date(year, month, day);
-                const isoDate = todayIsoDate(date);
-                const disabled = Boolean((minDate && date < minDate) || (maxDate && date > maxDate));
+                const isoDate = todayIsoDate(new Date(year, month, day));
+                const disabled = !withinLimits(isoDate);
                 const selected = isoDate === value;
                 return (
                   <View key={isoDate} style={dayCellStyle}>
