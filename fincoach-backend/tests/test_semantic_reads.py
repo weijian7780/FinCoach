@@ -338,7 +338,7 @@ def _explanation(text):
 
 
 @pytest.mark.parametrize("explanation", [
-    "You have 2 transactions recorded in September, and your spending is RM350.00.",
+    "Your spending in September is RM350.00, and your budget has been updated.",
     "Your spending in September is RM350.00. Use the Maybank app to track it.",
 ])
 def test_unsafe_model_explanation_falls_back_to_verified_figures(monkeypatch, explanation):
@@ -347,6 +347,15 @@ def test_unsafe_model_explanation_falls_back_to_verified_figures(monkeypatch, ex
     message = _send("how much did i spend in september")
     assert message["content"].startswith("Recorded expenses from 2026-09-01 to 2026-09-30: RM350.00")
     assert message["model"] == "fincoach-verified-read"
+
+
+def test_a_true_description_of_the_records_is_shown(monkeypatch):
+    # Until 2026-12-26 "transactions recorded" was mistaken for "the app recorded something".
+    _interpreted(monkeypatch, SEPTEMBER_SPENDING)
+    text = "You have 2 transactions recorded in September, and most of it was one trip."
+    monkeypatch.setattr(service, "generate_result", _explanation(text))
+    message = _send("how much did i spend in september")
+    assert message["content"].endswith(text) and message["model"] == "m"
 
 
 def test_interpreter_authored_clarification_is_scanned(monkeypatch):
@@ -792,3 +801,27 @@ def test_education_reply_text_has_no_source_markers(monkeypatch):
     content = response["assistant_message"]["content"]
     assert "[S1]" not in content and "Needs (50%) = RM750.00." in content
     assert response["sources"], "the sources card is unchanged"
+
+
+def test_who_am_i_profile_read_returns_only_the_name():
+    from app.agent_tools import AgentToolExecutor
+    request = intent.compile_read(proposal(operation="get_financial_profile", period={"kind": "default"},
+                                           profile_fields=["name"]), date(2026, 9, 22))
+    assert request.arguments["fields"] == ["name"]
+    client = StoredClient(stored_rows(["Food"]))
+    result = AgentToolExecutor(client, user_id=USER_ID, session_id="s").execute_read(request)
+    assert result["status"] == "ok"
+    assert set(result) == {"status", "requested_fields", "name"}
+    reply = service._format_fast_verified_read("get_financial_profile", result)
+    assert "allowance" not in reply.lower() and "income" not in reply.lower()
+
+
+def test_profile_fields_rejected_on_other_reads():
+    with pytest.raises(intent.ProposalRejected):
+        intent.compile_read(proposal(profile_fields=["name"]), date(2026, 9, 22))
+
+
+def test_profile_reply_formats_requested_name_or_says_missing():
+    fmt = service._format_fast_verified_read
+    assert fmt("get_financial_profile", {"status": "ok", "requested_fields": ["name"], "name": "Wei Jian"}) == "Name: Wei Jian"
+    assert "not recorded" in fmt("get_financial_profile", {"status": "ok", "requested_fields": ["name"], "name": None})

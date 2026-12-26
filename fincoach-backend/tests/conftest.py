@@ -64,4 +64,20 @@ def _no_live_network_side_effects(monkeypatch):
     monkeypatch.setattr(config, "COACH_SEARCH_RESULT_CACHE_ENABLED", False, raising=False)
     # Published-title lookup reads Supabase; title tests supply their own list.
     monkeypatch.setattr("app.rag.service.published_document_titles", lambda: ())
+    # The product checker is a provider call. Offline it confirms what the word
+    # check flagged (the behaviour before the checker existed); checker tests
+    # supply their own verdicts. Every-reply checking stays off unless a test
+    # turns it on.
+    monkeypatch.setattr("app.rag.service.judge_product_policy",
+                        lambda *args, **kwargs: ("recommendation", (), None))
+    monkeypatch.setattr("app.rag.service.COACH_PRODUCT_CHECK_EVERY_REPLY", False)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _reset_provider_pauses():
+    """A rate-limit pause from one test must not skip providers in the next."""
+    from app import provider_pause
+    provider_pause.reset()
+    yield
+    provider_pause.reset()

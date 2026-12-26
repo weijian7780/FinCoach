@@ -137,7 +137,7 @@ class PhoneReceiptParserTests(unittest.TestCase):
             "TOTAL 8.20", "Follow us on Facebook"))
         self.assertEqual([item["amount"] for item in result["items"]], [7.1, 1.1])
         self.assertEqual(result["items"][0]["description"], "SR 1001 Meat + 3 Vege")
-        self.assertEqual(result["suggestedCategory"], "Food")
+        self.assertEqual(result["suggestedCategory"], "")
 
     def test_footer_words_do_not_drive_category(self):
         result = parse_receipt(rows("RETAIL SHOP", "USB Cable 5.00", "TOTAL 5.00",

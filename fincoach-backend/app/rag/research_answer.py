@@ -351,6 +351,80 @@ def normalize_research_layout(text: str) -> str:
     return text
 
 
+_ANY_HEADING = re.compile(r"^\s*(?:\*\*(?P<bold>[^*\n]{2,80}?)\*\*|#{1,6}\s*(?P<hash>[^\n]{2,80}?))\s*:?\s*$")
+_LIST_ITEM = re.compile(r"^(?:[-•▪*]|\d+[.)])\s")
+_DANGLING = re.compile(r"\b(?:and|or|of|for|with|the|a|an|your|their|not|dan|atau|untuk)\s*$", re.I)
+
+
+def _is_unfinished(sentence: str) -> bool:
+    """Whether a generated sentence stops before its rule is complete."""
+    bare = _MARKER.sub("", sentence).strip()
+    if _DANGLING.search(bare.rstrip(".!?")) and not allowed_generated_ending(_MARKER.sub("", sentence)):
+        return True
+    return complete_evidence_passages(bare, generated=True) != (bare,)
+
+
+def _word_count(units: list[tuple[str, str, int]]) -> int:
+    return len(_MARKER.sub("", _HEADING.sub("", _render(units))).split())
+
+
+def mend_research_draft(text: str, *, source_count: int, max_words: int, cut_off: bool = False) -> str:
+    """Take out what cannot be shown, so one bad line no longer costs a rewrite of the whole answer.
+
+    An extra heading becomes the first line of what stands under it (it may hold the condition, such
+    as "Diploma students"), text outside the sections moves into Insight, and an unfinished end, a
+    dangling sentence and whatever goes past the length limit go. Nothing is added or reworded, and
+    every sentence that stays is still checked against the sources.
+    """
+    text = normalize_research_layout(text)
+    if not _MARKER.search(text):
+        return text  # a draft that names no source at all was not written from them: only a rewrite helps
+    sections: dict[str, list[str]] = {heading: [] for heading in REQUIRED_HEADINGS}
+    section, under = "Insight", False
+    for line in text.split("\n"):
+        heading = _ANY_HEADING.match(line)
+        name = (heading.group("bold") or heading.group("hash")).strip(" :") if heading else ""
+        known = next((title for title in REQUIRED_HEADINGS if title.casefold() == name.casefold()), None)
+        if known:
+            section, under = known, False
+        elif heading:
+            sections[section].extend(("", f"{name}:"))
+            under = True
+        elif line.strip() and line.strip() != DISCLAIMER:
+            line = line.strip()
+            # Under an extra heading every line keeps that heading as its condition.
+            sections[section].append(line if not under or _LIST_ITEM.match(line) else f"- {line}")
+        elif sections[section] and sections[section][-1] and not under:
+            sections[section].append("")
+    # An invented source number supports nothing: without it the sentence is checked against every source.
+    def cited(line):
+        return _MARKER.sub(lambda match: match.group() if 1 <= int(match.group(1)) <= source_count else "", line)
+    body = "\n\n".join(f"**{title}**\n" + "\n".join(map(cited, sections[title])) for title in REQUIRED_HEADINGS[:2] if any(sections[title]))
+    units = _body_units(re.sub(r"\n{3,}", "\n\n", body))
+
+    def is_list(block):
+        return any(_LIST_ITEM.match(sentence) or sentence.endswith(":") for _, sentence, number in units if number == block)
+
+    def without(position):
+        # A list with one item missing would look complete, so it goes as a whole.
+        block = units[position][2]
+        return [unit for index, unit in enumerate(units) if (unit[2] != block if is_list(block) else index != position)]
+    if cut_off and units:
+        units = without(len(units) - 1)
+    while (bad := next((position for position, (_, sentence, _) in enumerate(units)
+                        if not sentence.endswith(":") and _is_unfinished(sentence)), None)) is not None:
+        units = without(bad)
+    empty = {block for _, sentence, block in units if sentence.endswith(":")
+             and not any(number == block and not other.endswith(":") for _, other, number in units)}
+    units = [unit for unit in units if unit[2] not in empty]
+    while units and (_word_count(units) > max_words or sum(not sentence.endswith(":") for _, sentence, _ in units) > research_claim_limit()):
+        rest = [unit for unit in units if unit[2] != units[-1][2]]
+        if not any(name == "Insight" for name, _, _ in rest):
+            break  # one block alone is too long: only a rewrite can shorten it
+        units = rest
+    return _render(units) if units else text
+
+
 # Written working: operands joined by symbol operators, then "=" or "≈" and a
 # result. Language-neutral (symbols only); an operand may carry one unit word.
 # Money uses the shared currency definition; no currency is named here.
@@ -528,9 +602,14 @@ def check_research_draft(draft: str, *, public_question: str,
             # Any invalid marker removes the sentence's citation authority: use
             # only the approved candidate pool and let the verifier pick support.
             indices = ()
-        candidates = indices or tuple(sorted(allowed))
+        # The sentence's own source first; any other approved one may support it too. The
+        # verdict names the source that does, and only that one is shown. An item of a list
+        # keeps to its own source: two lists may hold for two different kinds of applicant.
+        own = indices or tuple(sorted(allowed))
+        listed = block in qualifications or _LIST_ITEM.match(sentence)
+        candidates = own if listed else (*own, *(i for i in sorted(allowed) if i not in own))
         if is_coverage:
-            candidates = ()
+            own = candidates = ()
         if not candidates and not is_coverage:
             errors.append("no_approved_evidence")
             continue
@@ -554,7 +633,7 @@ def check_research_draft(draft: str, *, public_question: str,
             numeric_rejections.add(position)
         if re.search(r"\b(?:upload(?:s|ed|ing)?|(?:me)?muat\s+naik)\b", sentence, re.I):
             uncertain = ambiguous_online_forms([quote for source_id, quote in decision.assessment.supported_quotes
-                                                if source_id in candidates])
+                                                if source_id in own])
             # Keep alternative clauses separate: a physical-delivery form can
             # coexist with uploading documents, but cannot become the upload's
             # object merely because both routes share a sentence.
@@ -593,7 +672,7 @@ def check_research_draft(draft: str, *, public_question: str,
             claim_bindings.append((claim.id, tuple(
                 binding_id for binding_id in declared
                 if source_bindings.get(binding_id) is None
-                or source_bindings.get(binding_id) in set(candidates))))
+                or source_bindings.get(binding_id) in set(own))))
         # Every statement is eligible for semantic *type* checking. Even a
         # "sufficient" assessment can have missed a genuine coverage gap.
         # Financial facts still need a real source; only pure metadata may get
@@ -655,11 +734,20 @@ def check_research_draft(draft: str, *, public_question: str,
     product_claim_ids = tuple(i for i in verification.product_claim_ids if i in claim_units)
     product_entity = verification.product_entity
     reason = None
+    # "Allowed" that still points at named claims contradicts itself. It is asked
+    # once more like any unusable verdict; if that stays unresolved, only the
+    # claims it pointed at are left out and the rest of the answer stays.
+    contradiction = ((product_claim_ids, product_entity)
+                     if product_verdict == "contradictory" and product_recommendation_matches_draft(
+                         product_claim_ids, product_entity, text) else None)
     if product_verdict == "recommendation" and not product_recommendation_matches_draft(
             product_claim_ids, product_entity, text):
         reason = (f"named_entity {json.dumps(product_entity, ensure_ascii=False)} with claim_ids "
                   f"{list(product_claim_ids)} does not identify a name and claims in this draft")
         product_verdict = "uncertain"
+    elif product_verdict == "contradictory":
+        reason = (f"the verdict was allowed, yet it gave named_entity "
+                  f"{json.dumps(product_entity, ensure_ascii=False)} and claim_ids {list(product_claim_ids)}")
     elif product_verdict not in {"allowed", "recommendation"}:
         reason = f"the verdict was {product_verdict}"
     first_verdict = product_verdict
@@ -675,6 +763,11 @@ def check_research_draft(draft: str, *, public_question: str,
         decided_by = "recheck"
         if rechecked == "recommendation":
             product_verdict, product_claim_ids, product_entity = "recommendation", recheck_ids, recheck_entity
+        elif contradiction is not None and rechecked != "allowed":
+            # Still unresolved: leave out only the claims the checker pointed at.
+            product_verdict = "recommendation"
+            product_claim_ids, product_entity = contradiction
+            decided_by = "recheck_" + rechecked + "_contradiction"
         else:
             product_verdict, product_claim_ids = "allowed", ()
             decided_by = "recheck_" + rechecked
@@ -695,7 +788,15 @@ def check_research_draft(draft: str, *, public_question: str,
     scoped_rejections = (set(verification.quality_errors) == {'incomplete_supported_answer'}
         and any(verdict != 'supported' for verdict in verification.verdicts.values()))
     if verification.quality_errors and not scoped_rejections:
-        return ResearchDraftCheck(False, verification.quality_errors, diagnostics=diagnostics)
+        # Verified sentences that leave something out are better than no answer when the rewrite fails.
+        verified = (set(verification.quality_errors) == {"incomplete_supported_answer"}
+                    and all(verdict == "supported" for verdict in verification.verdicts.values())
+                    and verification.source_indices and not (numeric_rejections or channel_rejections or product_rejections))
+        if verified:
+            diagnostics["approved_claim_count"] = len(claims)
+        return ResearchDraftCheck(False, verification.quality_errors,
+                                  _render([unit for position, unit in enumerate(units) if position not in notice_rejections])
+                                  if verified else None, diagnostics=diagnostics)
     if not verification.source_indices:
         misapplied_only = any(verdict == "misapplied" for verdict in verification.verdicts.values())
         return ResearchDraftCheck(False, ("misapplied_claim" if misapplied_only else "no_supported_facts",),
@@ -950,6 +1051,18 @@ def no_evidence_message(plan: QuestionPlan, failure: str | None) -> str:
     return messages.get(language, messages["en"])
 
 
+def _answers_every_part(check: dict, decision: ResearchDecision) -> bool:
+    """Whether a draft that lost some sentences still explains everything the sources can.
+
+    Then a rewrite could only reword it: it costs the user two more AI calls and ten seconds or
+    more, and may lose what is already verified."""
+    kept, written = check.get("approved_claim_count") or 0, check.get("candidate_claim_count") or 0
+    if not kept or not written or kept * 2 < written:
+        return False
+    parts = [part.part_id for part in decision.assessment.parts if part.status != "missing"]
+    return bool(parts) and set(parts) <= set(check.get("addressed_part_ids") or ())
+
+
 def recover_research_answer(*, plan: QuestionPlan, decision: ResearchDecision,
                             draft: LLMResult | None, budget: CoachRequestBudget,
                             public_question: str, personal_facts: str = "",
@@ -977,6 +1090,10 @@ def recover_research_answer(*, plan: QuestionPlan, decision: ResearchDecision,
     given_text = getattr(plan, "original_question", "") or ""
     question_reserve = len((clarification_question(plan) or "").split()) if clarification_part_ids(plan) else 0
     max_words = COACH_RESEARCH_MAX_WORDS - question_reserve
+    def mended(result):
+        return mend_research_draft(result.content, source_count=len(decision.chunks), max_words=max_words,
+                                   cut_off=str(getattr(result, "finish_reason", None) or "").upper() in {"LENGTH", "MAX_TOKENS"})
+
     def record(result):
         tokens.append({"model": result.model, "prompt_tokens": result.prompt_tokens,
                        "completion_tokens": result.completion_tokens})
@@ -1066,8 +1183,8 @@ def recover_research_answer(*, plan: QuestionPlan, decision: ResearchDecision,
                                     "out_of_scope" if getattr(plan, "finance_scope", None) == "non_finance"
                                     else "no_evidence"))
     if draft is not None and budget.remaining_seconds() > 0:
-        checked = check_research_draft(normalize_research_layout(draft.content), public_question=public_question,
-            max_words=max_words, completion=draft, given_text=given_text, resolved_question=plan.question or "",
+        checked = check_research_draft(mended(draft), public_question=public_question,
+            max_words=max_words, given_text=given_text, resolved_question=plan.question or "",
             decision=decision, budget=budget.for_stage(max_seconds=COACH_RESEARCH_VERIFIER_MAX_SECONDS))
         checks.append(checked.diagnostics)
         if checked.is_valid:
@@ -1079,6 +1196,8 @@ def recover_research_answer(*, plan: QuestionPlan, decision: ResearchDecision,
             initial_check = checked.diagnostics
         errors = checked.error_codes
         cause_codes = errors
+        if initial_candidate and _answers_every_part(checked.diagnostics, decision):
+            return finish(draft, "research_explanation_recovery", initial_candidate)
     # At most ONE corrective generation, and only when a useful rewrite plus the
     # final semantic check still fit inside the ORIGINAL deadline.
     correction_budget = correction_writer_budget(budget)
@@ -1101,8 +1220,8 @@ def recover_research_answer(*, plan: QuestionPlan, decision: ResearchDecision,
                 correction_budget.remaining_seconds(),
             )
             record(recovered)
-            checked = check_research_draft(normalize_research_layout(recovered.content), public_question=public_question,
-                max_words=max_words, completion=recovered, given_text=given_text, resolved_question=plan.question or "",
+            checked = check_research_draft(mended(recovered), public_question=public_question,
+                max_words=max_words, given_text=given_text, resolved_question=plan.question or "",
                 decision=decision, budget=budget.for_stage(max_seconds=COACH_RESEARCH_VERIFIER_MAX_SECONDS))
             checks.append(checked.diagnostics)
             if (not checked.is_valid and checked.approved_text and initial_candidate

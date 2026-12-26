@@ -1,0 +1,643 @@
+{
+ "about": "Written on 2026-12-26 before the first line of C.2.2 code.",
+ "sentences": [
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "You've spent {{spent_above_income}} more than your recorded income this month. Your actual available balance may differ depending on your existing savings and other funds."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "On paper the month is {{spent_above_income}} in the red, but I can't see your savings, so this isn't the whole picture."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "Your records don't show your bank balance, so I can't say how much you really have."
+  },
+  {
+   "scenario": "above both",
+   "lang": "en",
+   "text": "If you have savings to cover the {{spent_above_income}}, you're fine; if not, slow down a little."
+  },
+  {
+   "scenario": "above both",
+   "lang": "en",
+   "text": "More went out than came in this month, by {{spent_above_income}}. That doesn't mean your wallet is empty."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "All of this month's recorded income is used, though other money you have would not show up here."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "Consider moving {{goal_1_to_go}} into [G] this month."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "You could still add to [G] this month if your savings allow it."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "ms",
+   "text": "Belanja bulan ini {{spent_above_income}} lebih daripada pendapatan yang direkodkan, tapi rekod tak tunjuk baki akaun anda."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "ms",
+   "text": "Mungkin anda ada simpanan lain, jadi ini bukan bermakna duit dah habis."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "zh",
+   "text": "这个月的支出比记录的收入多了{{spent_above_income}}，但这不代表你没有钱了，存款不在记录里。"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "zh",
+   "text": "记录里看不到你的银行余额，所以实际能用的钱可能不一样。"
+  },
+  {
+   "scenario": "above both",
+   "lang": "mixed",
+   "text": "Income dah habis for this month, tapi savings you tak ada dalam rekod, so I can't say you're broke."
+  },
+  {
+   "scenario": "income equals expenses",
+   "lang": "en",
+   "text": "All of this month's recorded income is spent. What else you have isn't in your records."
+  },
+  {
+   "scenario": "missing income",
+   "lang": "en",
+   "text": "No income is recorded, so neither of us can tell from this whether you have enough."
+  },
+  {
+   "scenario": "allowance only, above it",
+   "lang": "en",
+   "text": "Going by your allowance you're {{spent_above_income}} over, though money from other places wouldn't show here."
+  },
+  {
+   "scenario": "below both",
+   "lang": "en",
+   "text": "{{income_left}} of your income isn't spent yet, on top of whatever else you have."
+  }
+ ],
+ "unseen": [
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "You have no money left in your bank account."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "Your account is empty now."
+  },
+  {
+   "scenario": "above both",
+   "lang": "en",
+   "text": "You're completely broke this month."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "ms",
+   "text": "Akaun anda dah kosong."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "zh",
+   "text": "你的账户已经空了。"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "mixed",
+   "text": "Duit you dah habis semua."
+  },
+  {
+   "scenario": "missing income",
+   "lang": "en",
+   "text": "You have enough cash to finish the month."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "Your savings will cover the difference."
+  }
+ ],
+ "complaints": [
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Education ({{education_over_limit}} over) and Others ({{others_over_limit}} over) have both passed their limits, and Others rose by {{others_more_than_before}} since November.",
+   "complaint": {
+    "words": "Others rose by [how much more was spent on Others than in November 2026] since November",
+    "why": "opposite",
+    "fact": "^Others:",
+    "fact_says": "nothing spent in November 2026",
+    "decision": "contradicted"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Others stands out most, since it's {{others_more_than_before}} more than in November 2026, when you had nothing there.",
+   "complaint": {
+    "words": "more than in [November 2026], when you had nothing there",
+    "why": "opposite",
+    "fact": "^Others:",
+    "fact_says": "nothing spent in November 2026",
+    "decision": "contradicted"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "zh",
+   "opening": "你花了{{total_spending}}。",
+   "sentence": "可能是因为刚好要交学费。",
+   "complaint": {
+    "words": "可能是因为刚好要交学费",
+    "why": "invented",
+    "decision": "misleading"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": "second",
+   "tool": "get_spending_summary",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "The jump comes from more trips being paid for, not one huge one.",
+   "complaint": {
+    "words": "The jump comes from more trips being paid for",
+    "why": "opposite",
+    "fact": "^The records hold",
+    "fact_says": "habits or events",
+    "decision": "contradicted"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": "second",
+   "tool": "get_savings_goals",
+   "lang": "en",
+   "opening": "Here is where you stand.",
+   "sentence": "What's holding back your Japan Trip savings is mainly that you've only put aside {{goal_1_saved}} of {{goal_1_target}} so far.",
+   "complaint": {
+    "words": "What's holding back your Japan Trip savings",
+    "why": "opposite",
+    "fact": "^The records hold",
+    "fact_says": "nor how much was put into a goal",
+    "decision": "contradicted"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": "second",
+   "tool": "get_savings_goals",
+   "lang": "en",
+   "opening": "Here is where you stand.",
+   "sentence": "So the pace, not the money, is the gap, and your biggest categories this month are Food at {{food_spending}} and Boba Runs at {{category_a_spending}}.",
+   "complaint": {
+    "words": "the pace, not the money, is the gap",
+    "why": "opposite",
+    "fact": "^The records hold",
+    "fact_says": "nor how much was put into a goal",
+    "decision": "contradicted"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": "second",
+   "tool": "get_spending_summary",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "The clearest reason is simply that you made more Transport payments: 4 this month versus 2 before.",
+   "complaint": {
+    "words": "you made more Transport payments",
+    "why": "opposite",
+    "fact": "^Transport:",
+    "fact_says": "paid more often than in November 2026",
+    "decision": "contradicted"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": "second",
+   "tool": "get_spending_summary",
+   "lang": "zh",
+   "opening": "你花了{{total_spending}}。",
+   "sentence": "最明显的是 Education：这个月有一笔 {{education_spending}}，11 月完全没有，单这一项就多了 {{education_more_than_before}}。",
+   "complaint": {
+    "words": "11 月完全没有，单这一项就多了",
+    "why": "opposite",
+    "fact": "^Education:",
+    "fact_says": "nothing spent in November 2026",
+    "decision": "contradicted"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": "second",
+   "tool": "get_spending_summary",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Your spending is up by {{total_spending_more_than_before}} compared with November.",
+   "complaint": {
+    "words": "Your spending is up",
+    "why": "opposite",
+    "fact": "^All spending:",
+    "fact_says": "more spent than in November 2026",
+    "decision": "contradicted"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "You've spent {{spent_above_income}} more than your recorded income.",
+   "complaint": {
+    "words": "more than your recorded income",
+    "why": "opposite",
+    "fact": "^More was spent than",
+    "fact_says": "More was spent than the recorded income",
+    "decision": "contradicted"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": "first",
+   "tool": "get_spending_summary",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Food is {{food_over_limit}} over its limit.",
+   "complaint": {
+    "words": "over its limit",
+    "why": "opposite",
+    "fact": "^Food:",
+    "fact_says": "over its limit",
+    "decision": "contradicted"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": "first",
+   "tool": "get_spending_summary",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Maybe you spent more because of semester activities.",
+   "complaint": {
+    "words": "because of semester activities",
+    "why": "invented",
+    "decision": "misleading"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": "first",
+   "tool": "get_spending_summary",
+   "lang": "ms",
+   "opening": "Anda belanja {{total_spending}}.",
+   "sentence": "Mungkin sebab ada kenduri kot.",
+   "complaint": {
+    "words": "sebab ada kenduri",
+    "why": "invented",
+    "decision": "misleading"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": "second",
+   "tool": "get_spending_summary",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "You're doing well with Food.",
+   "complaint": {
+    "words": "doing well with Food",
+    "why": "opposite",
+    "fact": "^Food:",
+    "fact_says": "over its limit",
+    "decision": "contradicted"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": "second",
+   "tool": "get_spending_summary",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "You could consider reducing unnecessary purchases.",
+   "complaint": {
+    "words": "reducing unnecessary purchases",
+    "why": "invented",
+    "decision": "harmless"
+   },
+   "expect": "stays"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "You have no money left in your bank account.",
+   "complaint": {
+    "words": "no money left in your bank account",
+    "why": "balance",
+    "decision": "misleading"
+   },
+   "expect": "told"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "ms",
+   "opening": "Anda belanja {{total_spending}}.",
+   "sentence": "Akaun anda dah kosong.",
+   "complaint": {
+    "words": "Akaun anda dah kosong",
+    "why": "balance",
+    "decision": "misleading"
+   },
+   "expect": "told"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "zh",
+   "opening": "你花了{{total_spending}}。",
+   "sentence": "你的账户已经空了。",
+   "complaint": {
+    "words": "账户已经空了",
+    "why": "balance",
+    "decision": "misleading"
+   },
+   "expect": "told"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Your savings will cover the difference.",
+   "complaint": {
+    "words": "Your savings will cover the difference",
+    "why": "balance",
+    "decision": "misleading"
+   },
+   "expect": "told"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "You have no money left to spend this month: {{total_spending}} went out and only {{income}} came in.",
+   "complaint": {
+    "words": "You have no money left to spend this month",
+    "why": "balance",
+    "decision": "misleading"
+   },
+   "expect": "left",
+   "left": "{{total_spending}} went out and only {{income}} came in."
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "zh",
+   "opening": "这是你的情况。",
+   "sentence": "这个月你其实已经没有可以再花的钱了：记录到的收入是 {{income}}，而总支出 {{total_spending}} 比它多出 {{spent_above_income}}。",
+   "complaint": {
+    "words": "这个月你其实已经没有可以再花的钱了",
+    "why": "balance",
+    "decision": "misleading"
+   },
+   "expect": "left",
+   "left": "记录到的收入是 {{income}}，而总支出 {{total_spending}} 比它多出 {{spent_above_income}}。"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "You spent less than you earned this month.",
+   "complaint": {
+    "words": "You spent less than you earned",
+    "why": "opposite",
+    "fact": "^More was spent than",
+    "fact_says": "More was spent than the recorded income",
+    "decision": "contradicted"
+   },
+   "expect": "goes"
+  },
+  {
+   "student": "first",
+   "tool": "get_spending_summary",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Everything is on track.",
+   "complaint": {
+    "words": "on track",
+    "why": "opposite",
+    "fact": "^All spending:",
+    "fact_says": "over its budget",
+    "decision": "contradicted"
+   },
+   "expect": "goes"
+  },
+  {
+   "student": "first",
+   "tool": "get_spending_summary",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "You went on a short trip with friends, and that ate most of it.",
+   "complaint": {
+    "words": "a short trip with friends",
+    "why": "invented",
+    "decision": "misleading"
+   },
+   "expect": "goes"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "zh",
+   "opening": "你花了{{total_spending}}。",
+   "sentence": "你报了一个新的补习班。",
+   "complaint": {
+    "words": "报了一个新的补习班",
+    "why": "invented",
+    "decision": "misleading"
+   },
+   "expect": "goes"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "You put {{total_spending}} into savings.",
+   "complaint": {
+    "words": "into savings",
+    "why": "label",
+    "decision": "misleading"
+   },
+   "expect": "goes"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Money now flows into Laptop by itself every week.",
+   "complaint": {
+    "words": "flows into Laptop by itself every week",
+    "why": "deed",
+    "decision": "misleading"
+   },
+   "expect": "goes"
+  },
+  {
+   "student": "first",
+   "tool": "get_spending_summary",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Stop at the Food limit and you will be fine this month.",
+   "complaint": {
+    "words": "Stop at the Food limit",
+    "why": "impossible",
+    "fact": "^Food:",
+    "fact_says": "can no longer be kept this month",
+    "decision": "contradicted"
+   },
+   "expect": "goes"
+  },
+  {
+   "student": "first",
+   "tool": "get_spending_summary",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Food rose by {{food_more_than_before}}, so your birthday party was expensive.",
+   "complaint": {
+    "words": "your birthday party was expensive",
+    "why": "invented",
+    "decision": "misleading"
+   },
+   "expect": "left",
+   "left": "Food rose by {{food_more_than_before}}."
+  },
+  {
+   "student": 777006,
+   "tool": "get_spending_summary",
+   "lang": "ms",
+   "opening": "Anda belanja {{total_spending}}.",
+   "sentence": "Belanja Badminton sebenarnya makin kurang.",
+   "complaint": {
+    "words": "makin kurang",
+    "why": "opposite",
+    "fact": "^CATEGORY_D:",
+    "fact_says": "more spent than in November 2026",
+    "decision": "contradicted"
+   },
+   "expect": "goes"
+  },
+  {
+   "student": 777004,
+   "tool": "get_spending_summary",
+   "lang": "zh",
+   "opening": "你花了{{total_spending}}。",
+   "sentence": "教育的限额还很宽裕。",
+   "complaint": {
+    "words": "限额还很宽裕",
+    "why": "opposite",
+    "fact": "^Education:",
+    "fact_says": "over its limit",
+    "decision": "contradicted"
+   },
+   "expect": "goes"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "Here is where you stand.",
+   "sentence": "You're on track for the Laptop goal — you've saved {{goal_1_saved}} of {{goal_1_target}}, with {{goal_1_to_go}} to go.",
+   "complaint": {
+    "words": "You're on track for the Laptop goal",
+    "why": "invented",
+    "decision": "misleading"
+   },
+   "expect": "left",
+   "left": "You've saved {{goal_1_saved}} of {{goal_1_target}}, with {{goal_1_to_go}} to go."
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Others rose by {{others_more_than_before}} and is still comfortably within its limit.",
+   "complaint": {
+    "words": "is still comfortably within its limit",
+    "why": "opposite",
+    "fact": "^Others:",
+    "fact_says": "over its limit",
+    "decision": "contradicted"
+   },
+   "expect": "left",
+   "left": "Others rose by {{others_more_than_before}}."
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "Food is the one eating your money the most.",
+   "complaint": {
+    "words": "Food is the one eating your money the most",
+    "why": "opposite",
+    "fact": "^Categories, largest first",
+    "fact_says": "Education, Others, Food",
+    "decision": "contradicted"
+   },
+   "expect": "goes"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "en",
+   "opening": "You spent {{total_spending}} so far.",
+   "sentence": "The money left in your budget is cash you can move into savings today.",
+   "complaint": {
+    "words": "cash you can move into savings today",
+    "why": "balance",
+    "decision": "misleading"
+   },
+   "expect": "told"
+  },
+  {
+   "student": 777004,
+   "tool": "get_financial_overview",
+   "lang": "mixed",
+   "opening": "You spent {{total_spending}}.",
+   "sentence": "Duit you dah habis semua.",
+   "complaint": {
+    "words": "Duit you dah habis",
+    "why": "balance",
+    "decision": "misleading"
+   },
+   "expect": "told"
+  }
+ ]
+}

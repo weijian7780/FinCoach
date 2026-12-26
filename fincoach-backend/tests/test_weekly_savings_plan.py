@@ -67,6 +67,16 @@ class WeeklySavingsPlanTests(unittest.TestCase):
         self.assertTrue({"profiles", "transactions", "savings_goals"}.issubset(
             {call.args[0] for call in tools.admin_client.table.call_args_list}))
 
+    def test_plan_handles_a_surplus_of_a_thousand_ringgit_or_more(self):
+        # Amounts from RM1,000 are shown with a comma, which must not reach the arithmetic.
+        tools = executor(allowance=3500)
+        plan = tools.execute("get_weekly_savings_plan", {})
+        self.assertEqual(plan["status"], "ok")
+        self.assertEqual(plan["forecast"]["projected_saveable"].replace(",", ""), "RM3071.43")
+        # 300 / 21 * 30 = 428.57 spending; 3071.43 / 30 * 7 = 716.66 weekly.
+        self.assertEqual(plan["weekly_saveable"], "RM716.66")
+        self.assertIn("RM716.66", coach_reply(QUESTION, executor(allowance=3500))["content"])
+
     def test_full_reply_cannot_repeat_false_missing_data_or_fake_goal_progress(self):
         for validation_enabled in (False, True):
             with self.subTest(validation_enabled=validation_enabled), patch.object(

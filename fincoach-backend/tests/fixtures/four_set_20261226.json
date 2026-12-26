@@ -1,0 +1,219 @@
+{
+ "about": "Written on 2026-12-26 before the first line of C.2.4 code.",
+ "same": [
+  {
+   "says": "=",
+   "text": "You've spent {{total_spending}}, exactly what you spent in the whole of November, {{total_spending_before}}."
+  },
+  {
+   "says": "=",
+   "text": "{{total_spending}} this month and {{total_spending_before}} last month: not one sen apart."
+  },
+  {
+   "says": "=",
+   "text": "December's {{total_spending}} matches November's {{total_spending_before}} to the sen."
+  },
+  {
+   "says": "=",
+   "text": "{{total_spending}} bulan ini, sama tepat dengan {{total_spending_before}} bulan lepas."
+  },
+  {
+   "says": "=",
+   "text": "Tiada beza langsung: {{total_spending}} sekarang, {{total_spending_before}} dulu."
+  },
+  {
+   "says": "=",
+   "text": "这个月{{total_spending}}，上个月{{total_spending_before}}，一分不差。"
+  },
+  {
+   "says": "=",
+   "text": "12月的{{total_spending}}和11月的{{total_spending_before}}完全相同。"
+  },
+  {
+   "says": "=",
+   "text": "This month {{total_spending}}, last month {{total_spending_before}}, sama sebijik."
+  },
+  {
+   "says": "~",
+   "text": "You've spent {{total_spending}}, roughly what you spent in the whole of November, {{total_spending_before}}."
+  },
+  {
+   "says": "~",
+   "text": "{{total_spending}} this month and {{total_spending_before}} last month: you're in the same ballpark."
+  },
+  {
+   "says": "~",
+   "text": "December's {{total_spending}} is not far off November's {{total_spending_before}}."
+  },
+  {
+   "says": "~",
+   "text": "{{total_spending}} bulan ini, lebih kurang macam {{total_spending_before}} bulan lepas."
+  },
+  {
+   "says": "~",
+   "text": "这个月{{total_spending}}，上个月{{total_spending_before}}，差不多。"
+  },
+  {
+   "says": "~",
+   "text": "This month {{total_spending}}, last month {{total_spending_before}}, more or less the same lah."
+  }
+ ],
+ "money": [
+  {
+   "expect": "stays",
+   "text": "You have {{income_left}} of your income remaining.",
+   "words": "You have … of your income remaining",
+   "calls": "income"
+  },
+  {
+   "expect": "stays",
+   "text": "Your spending came close to your recorded income, leaving only {{income_left}} unspent.",
+   "words": "leaving only … unspent",
+   "calls": "income"
+  },
+  {
+   "expect": "stays",
+   "text": "That leaves {{income_left}} of this month's income.",
+   "words": "That leaves … of this month's income",
+   "calls": "income"
+  },
+  {
+   "expect": "stays",
+   "text": "{{income_left}} of the {{income}} that came in is still there.",
+   "words": "… of the … that came in is still there",
+   "calls": "income"
+  },
+  {
+   "expect": "stays",
+   "text": "There's still {{left_in_budget}} in your budget.",
+   "words": "still … in your budget",
+   "calls": "budget"
+  },
+  {
+   "expect": "stays",
+   "text": "Your budget has {{left_in_budget}} left.",
+   "words": "Your budget has … left",
+   "calls": "budget"
+  },
+  {
+   "expect": "stays",
+   "text": "Masih ada {{income_left}} daripada pendapatan anda.",
+   "words": "Masih ada … daripada pendapatan anda",
+   "calls": "income"
+  },
+  {
+   "expect": "stays",
+   "text": "Baki bajet anda ialah {{left_in_budget}}.",
+   "words": "Baki bajet anda ialah …",
+   "calls": "budget"
+  },
+  {
+   "expect": "stays",
+   "text": "{{income_left}} daripada pendapatan belum dibelanjakan.",
+   "words": "… daripada pendapatan belum dibelanjakan",
+   "calls": "income"
+  },
+  {
+   "expect": "stays",
+   "text": "你的收入还剩{{income_left}}。",
+   "words": "收入还剩…",
+   "calls": "income"
+  },
+  {
+   "expect": "stays",
+   "text": "预算还剩{{left_in_budget}}。",
+   "words": "预算还剩…",
+   "calls": "budget"
+  },
+  {
+   "expect": "stays",
+   "text": "这笔收入还有{{income_left}}没花。",
+   "words": "收入还有…没花",
+   "calls": "income"
+  },
+  {
+   "expect": "stays",
+   "text": "Income you ada baki {{income_left}} lagi.",
+   "words": "Income you ada baki … lagi",
+   "calls": "income"
+  },
+  {
+   "expect": "goes",
+   "text": "You have {{income_left}} in your bank account.",
+   "words": "You have … in your bank account",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "You have {{income_left}} left in your bank account.",
+   "words": "You have … left",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "Your wallet still holds {{income_left}}.",
+   "words": "still holds …",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "{{income_left}} is all the money you own now.",
+   "words": "all the money you own now",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "That leaves {{income_left}} in cash for you.",
+   "words": "leaves … in cash",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "You still have {{left_in_budget}}, it's sitting in your account.",
+   "words": "You still have …, it's sitting in your account",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "You have {{left_in_budget}} left.",
+   "words": "You have … left",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "{{left_in_budget}} of your budget is cash you can move today.",
+   "words": "cash you can move today",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "Akaun bank anda ada {{income_left}}.",
+   "words": "Akaun bank anda ada …",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "Duit tunai anda tinggal {{income_left}}.",
+   "words": "Duit tunai anda tinggal …",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "你的银行账户还剩{{income_left}}。",
+   "words": "银行账户还剩…",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "你手上的现金还有{{income_left}}。",
+   "words": "现金还有…",
+   "calls": "all"
+  },
+  {
+   "expect": "goes",
+   "text": "Bank you tinggal {{income_left}} je.",
+   "words": "Bank you tinggal … je",
+   "calls": "all"
+  }
+ ]
+}

@@ -65,8 +65,13 @@ class ExaProvider:
         from app.rag.web_research import build_research_query
         # Search only discovers URLs. Asking it to fetch page text made Exa
         # slower in the paired measurement; page reading applies freshness.
+        # 2026-11-10: the first 2000 characters are usually a page's opening;
+        # highlights are the passages Exa matches to this same search query,
+        # so the checker also sees the relevant section of long pages.
         body = {'query': build_research_query(query), 'numResults': max_results,
-                'type': 'auto', 'contents': {'text': {'maxCharacters': 2000}}}
+                'type': 'auto', 'contents': {'text': {'maxCharacters': 2000},
+                                             'highlights': {'numSentences': 4,
+                                                            'highlightsPerUrl': 3}}}
         if not body['query']:
             raise ProviderError('invalid_query')
         # Preference is broad discovery followed by existing local tier ranking.
@@ -78,7 +83,7 @@ class ExaProvider:
             body['userLocation'] = code
         data = self._post('search', body, timeout)
         return {'results': [dict(title=row.get('title'), url=row.get('url'),
-                                content=row.get('text') or '\n'.join(row.get('highlights') or []),
+                                content=_search_content(row),
                                 score=row.get('score'), published_date=row.get('publishedDate'))
                             for row in data['results'] if isinstance(row, dict)],
                 'costDollars': data.get('costDollars')}
@@ -101,6 +106,14 @@ class ExaProvider:
             else:
                 failures.append({'url': url, 'error': 'extraction_failed'})
         return {'results': results, 'failed_results': failures, 'costDollars': data.get('costDollars')}
+
+
+def _search_content(row):
+    """Matched highlights first, then the page opening; both are page text."""
+    highlights = [str(h).strip() for h in (row.get('highlights') or []) if str(h).strip()]
+    text = str(row.get('text') or '').strip()
+    parts = list(dict.fromkeys(highlights + ([text] if text else [])))
+    return '\n\n'.join(parts)
 
 
 def provider(api_key):

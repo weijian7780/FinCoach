@@ -18,7 +18,7 @@ from time import perf_counter
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from app.receipt_category import classify_category
+from app.receipt_category import BUILTIN_NAMES, classify_category
 
 LOGGER = logging.getLogger("uvicorn.error")
 _OCR_INFERENCE_LOCK = threading.Lock()
@@ -260,21 +260,6 @@ def _merchant(lines: list[OCRLine]) -> tuple[str, float]:
                                -index, _merchant_text(text), line.confidence))
     selected = max(candidates, key=lambda candidate: candidate[:2]) if candidates else None
     return (selected[2], selected[3]) if selected else ("", 0.0)
-
-
-def _category(lines: list[OCRLine]) -> tuple[str, float]:
-    content = " ".join(line.text.lower() for line in lines)
-    rules = {
-        "Transport": ("grab", "petron", "petronas", "shell", "caltex", "parking", "toll", "bus", "taxi"),
-        "Education": ("book", "books", "notebook", "textbook", "bookstore", "stationery", "tuition", "university", "college", "school"),
-        "Entertainment": ("cinema", "movie", "netflix", "spotify", "game"),
-        "Rent": ("rent", "rental", "landlord"),
-        "Food": ("food", "restaurant", "restaurants", "cafe", "kopitiam", "makan", "mydin", "lotus", "aeon", "mart", "speedmart", "milo", "bread", "nasi", "roti", "ayam", "coffee", "burger", "rice", "meat", "vege", "vegetable", "chicken", "noodles"),
-    }
-    for category, keywords in rules.items():
-        if _wordset(keywords).search(content):
-            return category, 0.7
-    return "", 0.0
 
 
 def _bbox(raw_box: Any) -> tuple[int, int, int, int] | None:
@@ -579,21 +564,17 @@ def parse_receipt(lines: list[OCRLine], *, today: date | None = None) -> dict[st
     # One watermark with no transaction evidence must remain an empty draft.
     if not transaction_date and total is None and not items:
         merchant, merchant_confidence = "", 0.0
-    category_lines = [OCRLine(merchant, merchant_confidence)] + [
-        OCRLine(" ".join([item["description"], *item.get("modifiers", [])]), item["confidence"])
-        for item in items]
-    category, category_confidence = _category(category_lines) if merchant or items else ("", 0.0)
     return {
         "merchant": merchant,
         "transactionDate": transaction_date,
         "totalAmount": f"{total:.2f}" if total is not None else "",
-        "suggestedCategory": category,
+        "suggestedCategory": "",
         "items": items,
         "confidence": {
             "merchant": round(merchant_confidence, 4) if merchant_confidence is not None else None,
             "transactionDate": round(date_confidence, 4) if date_confidence is not None else None,
             "totalAmount": round(total_confidence, 4) if total_confidence is not None else None,
-            "category": round(category_confidence, 4),
+            "category": 0.0,
         },
         "rawLines": [line.text for line in cleaned],
         "parserWarnings": parser_warnings,
@@ -774,7 +755,8 @@ def _add_review_status(result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def extract_receipt(image_bytes: bytes, engine: Any | None = None) -> dict[str, Any]:
+def extract_receipt(image_bytes: bytes, engine: Any | None = None, *,
+                    allowed_categories: tuple[str, ...] = BUILTIN_NAMES) -> dict[str, Any]:
     """Interpret the image with Gemini; use the parser only on provider failure."""
     from app.receipt_extraction import extract_with_gemini
 
@@ -788,15 +770,15 @@ def extract_receipt(image_bytes: bytes, engine: Any | None = None) -> dict[str, 
     image = getattr(lines, "verification_image", None) or image_bytes
     failure = "not_configured"
     try:
-        result = extract_with_gemini(image, lines)
+        result = extract_with_gemini(image, lines, allowed_categories=allowed_categories)
     except Exception as exc:
         result, failure = None, "failed"
         LOGGER.warning("receipt extraction provider failure: %s", type(exc).__name__)
     if result is None:
         result = parse_receipt(lines)
-        category, confidence, _ = (classify_category(result["merchant"], result["items"])
-            if result["merchant"] or result["items"] else ("", 0.0, "unavailable"))
-        if category:
+        if result["items"]:
+            category, confidence, _ = classify_category(result["merchant"], result["items"],
+                                                        allowed_categories=allowed_categories)
             result["suggestedCategory"] = category
             result["confidence"]["category"] = round(confidence, 4)
         warnings = list(result.get("parserWarnings", []))

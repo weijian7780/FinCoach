@@ -1,3 +1,4 @@
+import { normalizeExportContents, normalizeExportSelection } from '@/lib/export-backup-domain';
 import { fetchAllRows as allRows } from '@/lib/pagination';
 import { monthKeysForRange } from '@/lib/report-domain';
 import { supabase } from '@/lib/supabase';
@@ -95,7 +96,7 @@ export async function saveExportContents(
   contents: ExportContentType[],
   client: ExportBackupDataClient = defaultClient,
 ) {
-  const payload = contents.map((contentType) => ({
+  const payload = normalizeExportContents(contents).map((contentType) => ({
     export_id: exportId,
     content_type: contentType,
   }));
@@ -125,15 +126,19 @@ export async function fetchExportSourceData(
   selection: ExportSelection,
   client: ExportBackupDataClient = defaultClient,
 ): Promise<ExportSourceData> {
+  selection = normalizeExportSelection(selection);
   const months = monthKeysForRange(selection.startDate, selection.endDate);
   if (!months.length) throw new Error('The export period is invalid.');
   const firstMonth = months[0];
   const lastMonth = months[months.length - 1];
   const endOfSelectedDay = `${selection.endDate}T23:59:59.999+08:00`;
+  // Only read the sections the user chose; the rest stay empty and are never written.
+  const wants = (content: ExportContentType) => selection.contents.includes(content);
+  const none = async <T,>(): Promise<T[]> => [];
 
   const [transactions, monthlyBudgets, categoryLimits, savingsGoals, reports] =
     await Promise.all([
-      allRows<TransactionWithCategory>(() =>
+      !wants('transaction') ? none<TransactionWithCategory>() : allRows<TransactionWithCategory>(() =>
         client
           .from('transactions')
           .select('*, category:categories(*)', { count: 'exact' })
@@ -142,7 +147,7 @@ export async function fetchExportSourceData(
           .lte('transaction_date', selection.endDate)
           .order('transaction_date', { ascending: true }).order('id', { ascending: true }),
       ),
-      allRows<MonthlyBudget>(() =>
+      !wants('budget') ? none<MonthlyBudget>() : allRows<MonthlyBudget>(() =>
         client
           .from('monthly_budgets')
           .select('*', { count: 'exact' })
@@ -151,7 +156,7 @@ export async function fetchExportSourceData(
           .lte('month', lastMonth)
           .order('month', { ascending: true }).order('id', { ascending: true }),
       ),
-      allRows<ExportSourceData['categoryLimits'][number]>(() =>
+      !wants('budget') ? none<ExportSourceData['categoryLimits'][number]>() : allRows<ExportSourceData['categoryLimits'][number]>(() =>
         client
           .from('budgets')
           .select('*, category:categories(name)', { count: 'exact' })
@@ -160,14 +165,14 @@ export async function fetchExportSourceData(
           .lte('month', lastMonth)
           .order('month', { ascending: true }).order('id', { ascending: true }),
       ),
-      allRows<SavingsGoal>(() =>
+      !wants('savings') ? none<SavingsGoal>() : allRows<SavingsGoal>(() =>
         client
           .from('savings_goals')
           .select('*', { count: 'exact' })
           .eq('user_id', userId)
           .order('created_at', { ascending: true }).order('id', { ascending: true }),
       ),
-      allRows<Report>(() =>
+      !wants('report') ? none<Report>() : allRows<Report>(() =>
         client
           .from('reports')
           .select('*', { count: 'exact' })
@@ -411,7 +416,14 @@ export async function reconcileStaleRecords(
     .lte('created_at', cutoffIso)
     .limit(50);
   throwIfError(stale.error);
+  // One record that cannot be deleted must not stop the others being cleaned up.
+  let firstError: unknown = null;
   for (const record of (stale.data ?? []) as BackupRecord[]) {
-    await deleteBackup(record, client);
+    try {
+      await deleteBackup(record, client);
+    } catch (error) {
+      firstError ??= error;
+    }
   }
+  if (firstError) throw firstError;
 }

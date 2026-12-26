@@ -26,9 +26,19 @@ def test_search_privacy_and_preference(exa, monkeypatch):
                         userIdentifier='must-not-leave', conversation='private', balance=123)
     body = post.call_args.kwargs['json']
     assert body == {'query': 'public education', 'numResults': 4, 'type': 'auto',
-                    'contents': {'text': {'maxCharacters': 2000}}, 'userLocation': 'MY'}
+                    'contents': {'text': {'maxCharacters': 2000},
+                                 'highlights': {'numSentences': 4, 'highlightsPerUrl': 3}},
+                    'userLocation': 'MY'}
     assert result['results'][0]['score'] is None
     assert result['results'][0]['content']
+    post.return_value = httpx.Response(200, json={'results': [
+        {'url': 'https://guide.example/two', 'text': 'Page opening.',
+         'highlights': ['Matched section one.', 'Matched section two.']}]})
+    content = exa.search(query='public education')['results'][0]['content']
+    assert content == 'Matched section one.\n\nMatched section two.\n\nPage opening.'
+    post.return_value = httpx.Response(200, json={'results': [
+        {'url': 'https://guide.example/three', 'highlights': ['Only a highlight.']}]})
+    assert exa.search(query='public education')['results'][0]['content'] == 'Only a highlight.'
     exa.search(query='public education', include_domains=['guide.example'], include_domains_mode='restrict')
     assert post.call_args.kwargs['json']['includeDomains'] == ['guide.example']
 

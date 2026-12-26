@@ -16,6 +16,7 @@ import {
   formatSpendingSchedule,
   getCrossedBudgetThreshold,
   getReachedBudgetThreshold,
+  normalizeBudgetWarningPercent,
   summarizeBudgetAlerts,
   getCrossedSavingsMilestones,
   groupAlertsByDate,
@@ -111,6 +112,32 @@ describe('budget threshold crossings', () => {
   it('ignores decreases and invalid limits', () => {
     expect(getCrossedBudgetThreshold(900, 700, 1000)).toBeNull();
     expect(getCrossedBudgetThreshold(0, 100, 0)).toBeNull();
+  });
+});
+
+describe('user-chosen budget warning percentage', () => {
+  it('warns at the chosen percentage instead of 80', () => {
+    expect(getCrossedBudgetThreshold(699.99, 700, 1000, 70)).toBe('warning');
+    expect(getCrossedBudgetThreshold(650, 699.99, 1000, 70)).toBeNull();
+    expect(getCrossedBudgetThreshold(899.99, 900, 1000, 90)).toBe('warning');
+    expect(getReachedBudgetThreshold(300, 600, 50)).toBe('warning');
+    expect(getReachedBudgetThreshold(299.99, 600, 50)).toBeNull();
+  });
+
+  it('falls back to 80 for values that are not offered', () => {
+    expect(normalizeBudgetWarningPercent(null)).toBe(80);
+    expect(normalizeBudgetWarningPercent(33)).toBe(80);
+    expect(normalizeBudgetWarningPercent(Number.NaN)).toBe(80);
+    expect(getCrossedBudgetThreshold(799.99, 800, 1000, 5)).toBe('warning');
+  });
+
+  it('keeps old 80% keys and gives other percentages their own warning key', () => {
+    const key = (warningPercent?: number, threshold: 'warning' | 'exceeded' = 'warning') =>
+      buildBudgetDedupeKey({ scope: 'overall', sourceId: 'b1', month: '2026-11-01', threshold, limit: 1000, warningPercent });
+    expect(key()).toBe('budget:overall:b1:2026-11-01:warning:100000');
+    expect(key(80)).toBe(key());
+    expect(key(70)).toBe('budget:overall:b1:2026-11-01:warning:100000:p70');
+    expect(key(70, 'exceeded')).toBe(key(80, 'exceeded'));
   });
 });
 

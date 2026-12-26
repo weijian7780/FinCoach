@@ -1,6 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -10,12 +10,14 @@ import { AppText as Text } from '@/components/ui/app-text';
 import { appDialog } from '@/components/ui/app-dialog';
 import { authColors, authFont } from '@/constants/auth-theme';
 import { useAuth } from '@/lib/auth-context';
+import { showTab } from '@/lib/show-tab';
 import { formatTransactionAmount } from '@/lib/transaction-domain';
 import { createReceiptSignedUrl, deleteReceiptImage, deleteTransaction, fetchTransaction } from '@/lib/transactions';
 import type { TransactionWithCategory } from '@/lib/types';
 
 export default function TransactionDetailScreen() {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const { transactionId = '' } = useLocalSearchParams<{ transactionId: string }>();
   const { session } = useAuth();
   const [transaction, setTransaction] = useState<TransactionWithCategory | null>(null);
@@ -33,7 +35,7 @@ export default function TransactionDetailScreen() {
   function confirmDelete() {
     if (!transaction || !session?.user.id) return;
     appDialog.open('Delete transaction?', 'This cannot be undone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
-      try { await deleteTransaction(transaction.id, session.user.id); if (transaction.receipt_image_path) await deleteReceiptImage(transaction.receipt_image_path); router.replace('/transactions' as never); }
+      try { await deleteTransaction(transaction.id, session.user.id); if (transaction.receipt_image_path) await deleteReceiptImage(transaction.receipt_image_path); showTab(navigation, 'transactions'); }
       catch { setMessage('Could not delete this transaction.'); }
     } }]);
   }

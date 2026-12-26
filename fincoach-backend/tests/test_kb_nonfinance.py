@@ -715,10 +715,23 @@ def test_records_read_with_a_public_plan_is_the_combined_route():
     assert result.failure is None and result.proposal.route == "combined"
 
 
+def test_a_goal_named_on_a_savings_estimate_needs_no_second_reading():
+    # Live rejection: "This operation cannot filter a goal" (goal_name='laptop' on predict_savings). The estimate
+    # is for the whole month, so the name changes nothing: it is dropped, and the target and every part stay.
+    named = {"operation": "predict_savings", "category": {"decision": "none"}, "goal_name": "laptop"}
+    for question, reading in ((SAVE_QUESTION, SAVE_TARGET_LISTED), (LAPTOP_QUESTION, LAPTOP_TARGET_LISTED)):
+        result = _interpret(question, [], {**reading, "read": named})
+        assert len(_interpret.inputs) == 1 and result.failure is None
+        assert result.proposal.read.goal_name is None and result.proposal.public.stated_amount == "3000"
+        assert [part.domain for part in result.proposal.public.parts] == [part["domain"] for part in reading["public"]["parts"]]
+
+
+# A read that cannot look up a goal: here the name still breaks a rule, and the reading is repaired once.
+GOAL_ON_A_BUDGET_READ = {"operation": "get_budget_status", "category": {"decision": "none"}, "goal_name": "laptop"}
+
+
 def test_misplaced_goal_filter_is_re_read_on_the_primary_provider():
-    # Live rejection: "This operation cannot filter a goal" (goal_name='laptop' on predict_savings).
-    goal_filter = {**SAVE_TARGET_LISTED, "read": {"operation": "predict_savings", "category": {"decision": "none"},
-                                                  "goal_name": "laptop"}}
+    goal_filter = {**SAVE_TARGET_LISTED, "read": GOAL_ON_A_BUDGET_READ}
     prompts, outputs = [], iter([goal_filter, SAVE_TARGET_LISTED])
 
     def generate(prompt, *, validate, **kwargs):
@@ -732,23 +745,20 @@ def test_misplaced_goal_filter_is_re_read_on_the_primary_provider():
 
 
 def test_goal_filter_repair_must_keep_the_listed_target():
-    goal_filter = {**SAVE_TARGET_LISTED, "read": {"operation": "predict_savings", "category": {"decision": "none"},
-                                                  "goal_name": "laptop"}}
+    goal_filter = {**SAVE_TARGET_LISTED, "read": GOAL_ON_A_BUDGET_READ}
     as_budget = {**SAVE_TARGET_LISTED, "amounts": [{"amount": "3000", "role": "budget"}]}
     result = _interpret(SAVE_QUESTION, [], goal_filter, as_budget)
     assert result.proposal is None and result.failure_message == ASK_RM3000
 
 
 def test_goal_filter_repair_must_keep_the_non_finance_part():
-    goal_filter = {**LAPTOP_TARGET_LISTED, "read": {"operation": "predict_savings", "category": {"decision": "none"},
-                                                    "goal_name": "laptop"}}
+    goal_filter = {**LAPTOP_TARGET_LISTED, "read": GOAL_ON_A_BUDGET_READ}
     result = _interpret(LAPTOP_QUESTION, [], goal_filter, SAVE_TARGET_LISTED)
     assert result.proposal is None and result.failure_message == SPLIT
 
 
 def test_unrepairable_rule_without_amounts_keeps_the_existing_outcome():
-    goal_filter = {**SAVE_TARGET, "public": None, "route": "personal_finance",
-                   "read": {"operation": "predict_savings", "category": {"decision": "none"}, "goal_name": "laptop"}}
+    goal_filter = {**SAVE_TARGET, "public": None, "route": "personal_finance", "read": GOAL_ON_A_BUDGET_READ}
     result = _interpret(SAVE_QUESTION, [], goal_filter, TimeoutError())
     assert result.failure == "interpretation_unavailable"
 

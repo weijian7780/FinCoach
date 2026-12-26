@@ -23,3 +23,20 @@ export function transactionDateFromPicker(date: Date, android: boolean): string 
   if (android) return date.toISOString().slice(0, 10);
   return `${String(date.getFullYear()).padStart(4, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
+
+// Saves whose date the database compares with its own "today".
+const DATE_CHECKED_SAVE = /\/rest\/v1\/(?:transactions|savings_contributions|rpc\/restore_financial_backup_v\d+)(?:\?|$)/;
+
+/** The database clock runs on UTC, eight hours behind Malaysia, so until 8 AM it
+ * refuses today's date as a future one. Asking for Malaysia time on these saves
+ * makes its "today" match the app's. Nothing in the database itself changes. */
+export function withMalaysiaDay(send: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const method = init?.method?.toUpperCase();
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if ((method !== 'POST' && method !== 'PATCH') || !DATE_CHECKED_SAVE.test(url)) return send(input, init);
+    const headers = new Headers(init?.headers);
+    headers.append('Prefer', 'timezone=Asia/Kuala_Lumpur');
+    return send(input, { ...init, headers });
+  };
+}

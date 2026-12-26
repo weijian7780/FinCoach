@@ -74,10 +74,25 @@ function toCents(value: number): number {
   return Math.round(value * 100);
 }
 
+/** Choices the user can pick for the budget warning. 80 keeps the original behaviour. */
+export const BUDGET_WARNING_PERCENT_OPTIONS = [50, 60, 70, 80, 90] as const;
+export const DEFAULT_BUDGET_WARNING_PERCENT = 80;
+
+export function normalizeBudgetWarningPercent(value: number | null | undefined): number {
+  return BUDGET_WARNING_PERCENT_OPTIONS.includes(value as (typeof BUDGET_WARNING_PERCENT_OPTIONS)[number])
+    ? (value as number)
+    : DEFAULT_BUDGET_WARNING_PERCENT;
+}
+
+function warningCents(limitCents: number, warningPercent: number): number {
+  return Math.round((limitCents * normalizeBudgetWarningPercent(warningPercent)) / 100);
+}
+
 export function getCrossedBudgetThreshold(
   previousUsed: number,
   currentUsed: number,
   limit: number,
+  warningPercent: number = DEFAULT_BUDGET_WARNING_PERCENT,
 ): BudgetThreshold | null {
   const previous = toCents(previousUsed);
   const current = toCents(currentUsed);
@@ -86,18 +101,22 @@ export function getCrossedBudgetThreshold(
   if (limitCents <= 0 || current <= previous) return null;
   if (previous < limitCents && current >= limitCents) return 'exceeded';
 
-  const warningAt = Math.round(limitCents * 0.8);
+  const warningAt = warningCents(limitCents, warningPercent);
   if (previous < warningAt && current >= warningAt && current < limitCents) return 'warning';
   return null;
 }
 
 /** The highest threshold already reached, for a limit that was just set or changed. */
-export function getReachedBudgetThreshold(used: number, limit: number): BudgetThreshold | null {
+export function getReachedBudgetThreshold(
+  used: number,
+  limit: number,
+  warningPercent: number = DEFAULT_BUDGET_WARNING_PERCENT,
+): BudgetThreshold | null {
   const usedCents = toCents(used);
   const limitCents = toCents(limit);
   if (limitCents <= 0) return null;
   if (usedCents >= limitCents) return 'exceeded';
-  if (usedCents >= Math.round(limitCents * 0.8)) return 'warning';
+  if (usedCents >= warningCents(limitCents, warningPercent)) return 'warning';
   return null;
 }
 
@@ -136,9 +155,13 @@ export function buildBudgetDedupeKey(input: {
   month: string;
   threshold: BudgetThreshold;
   limit: number;
+  warningPercent?: number;
 }): string {
   // The limit is part of the identity: changing a budget re-arms its alerts for that month.
-  return `budget:${input.scope}:${input.sourceId}:${input.month}:${input.threshold}:${toCents(input.limit)}`;
+  const base = `budget:${input.scope}:${input.sourceId}:${input.month}:${input.threshold}:${toCents(input.limit)}`;
+  // A non-default warning % is too, so picking a new % can warn again. 80% keeps the old key.
+  const percent = normalizeBudgetWarningPercent(input.warningPercent);
+  return input.threshold === 'warning' && percent !== DEFAULT_BUDGET_WARNING_PERCENT ? `${base}:p${percent}` : base;
 }
 
 export function buildSavingsDedupeKey(

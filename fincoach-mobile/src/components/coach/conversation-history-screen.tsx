@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useNavigation } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import Animated, {
@@ -20,10 +20,12 @@ import { forgetCachedConversation, readCachedConversations, writeCachedConversat
 import { coachErrorMessage, sortConversations } from '@/lib/coach-domain';
 import { coachMotion } from '@/lib/coach-motion';
 import { coachDeleteConfirmation, validateCoachTitle } from '@/lib/coach-ui';
+import { showTab } from '@/lib/show-tab';
 import type { CoachConversation } from '@/lib/types';
 
 export default function ConversationHistoryScreen() {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const reduceMotion = useReducedMotion();
   const userId = useAuth().session?.user.id ?? null;
   const [conversations, setConversationState] = useState<CoachConversation[]>(
@@ -62,8 +64,8 @@ export default function ConversationHistoryScreen() {
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
   const open = useCallback((sessionId: string) => {
-    router.replace({ pathname: '/coach', params: { sessionId } });
-  }, []);
+    showTab(navigation, 'coach', { sessionId });
+  }, [navigation]);
 
   const create = useCallback(async () => {
     try {

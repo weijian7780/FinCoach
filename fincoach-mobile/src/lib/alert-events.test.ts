@@ -6,6 +6,7 @@ vi.mock('./alerts', () => ({
 }));
 vi.mock('./budget', () => ({ fetchBudgetMonth: vi.fn() }));
 vi.mock('./transactions', () => ({ fetchTransactions: vi.fn() }));
+vi.mock('./budget-warning-setting', () => ({ loadBudgetWarningPercent: vi.fn().mockResolvedValue(80) }));
 
 import { emitBudgetAlertsAfterBudgetChange, emitBudgetAlertsAfterTransactionChange, emitSavingsMilestonesAfterContribution } from './alert-events';
 
@@ -37,6 +38,25 @@ describe('automatic alert events', () => {
     });
     expect(createAlert).toHaveBeenCalledTimes(2);
     expect(createAlert.mock.calls.map((call) => call[1].dedupe_key)).toEqual(expect.arrayContaining(['budget:overall:mb1:2026-07-01:warning:10000', 'budget:category:10:2026-07-01:warning:10000']));
+  });
+
+  test('warns at the phone-saved percentage, and a failed read falls back to 80', async () => {
+    const current = tx(72);
+    const budgetMonth = { monthlyBudget: { id: 'mb1', limit_amount: 100, month: '2026-07-01' }, categoryLimits: [], categories: [expenseCategory] };
+    const deps = (createAlert: any, fetchWarningPercent: any) => ({
+      fetchPreferences: vi.fn().mockResolvedValue(preferences), fetchTransactions: vi.fn().mockResolvedValue([current]),
+      fetchBudgetMonth: vi.fn().mockResolvedValue(budgetMonth), createAlert, fetchWarningPercent,
+    });
+
+    const at70 = vi.fn().mockResolvedValue({});
+    await emitBudgetAlertsAfterTransactionChange('u1', null, current, deps(at70, vi.fn().mockResolvedValue(70)));
+    expect(at70).toHaveBeenCalledTimes(1);
+    expect(at70.mock.calls[0][1].type).toBe('budget_warning');
+    expect(at70.mock.calls[0][1].dedupe_key).toBe('budget:overall:mb1:2026-07-01:warning:10000:p70');
+
+    const readFails = vi.fn().mockResolvedValue({});
+    await emitBudgetAlertsAfterTransactionChange('u1', null, current, deps(readFails, vi.fn().mockRejectedValue(new Error('storage'))));
+    expect(readFails).not.toHaveBeenCalled();
   });
 
   test('a direct jump past 100 percent creates exceeded rather than warning', async () => {

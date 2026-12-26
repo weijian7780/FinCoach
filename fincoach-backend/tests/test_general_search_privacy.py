@@ -4,7 +4,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -157,6 +157,120 @@ def test_rewrite_is_skipped_when_stage_budget_is_exhausted(monkeypatch):
     web_research.research_evidence('Private Laptop savings Malaysia', api_key='synthetic', timeout=8,
         web_query_guard=make_search_guard(client_with_owned(), USER_ID, generate=generate, budget=budget))
     assert not sent and generate.call_count == 0
+
+
+def _retry_cache_and_client():
+    client = Mock()
+    client.search.return_value = {'results': [{
+        'title': 'Example grant', 'url': 'https://example.gov.my/apply',
+        'content': 'The Example grant application requires an application form.', 'score': .9}]}
+    return (web_research.WebResearchCache(), client,
+            SimpleNamespace(TavilyClient=Mock(return_value=client)))
+
+
+def test_same_scope_retry_asks_once_for_new_wording(monkeypatch):
+    proposed = 'example grant documents Malaysia'
+    alternative = 'example grant application steps Malaysia'
+    prompts = []
+
+    def generate(prompt, **kwargs):
+        prompts.append(prompt)
+        return answer(alternative if 'already tried for this request' in prompt else proposed)
+
+    guard = make_search_guard(client_with_owned(), USER_ID, generate=generate,
+                              budget=llm.CoachRequestBudget.start())
+    cache, client, fake_module = _retry_cache_and_client()
+    with (patch.dict(sys.modules, {'tavily': fake_module}),
+          patch.object(web_research, 'extract_passages', return_value={})):
+        for shorten in (False, True):
+            outcome = web_research.research_evidence('legacy Malaysia', api_key='synthetic',
+                cache=cache, timeout=8, public_policy=True, single_search=True,
+                official_domains=('example.gov.my',), web_query=proposed,
+                web_query_guard=guard, web_query_shorten=shorten)
+    assert [call.kwargs['query'] for call in client.search.call_args_list] == [proposed, alternative]
+    assert len(prompts) == 2
+    assert 'already tried for this request' in prompts[1]
+    assert proposed.casefold() in prompts[1].casefold()
+    assert outcome.reason == 'ok'
+
+
+def test_repeated_new_wording_is_skipped_and_recorded():
+    proposed = 'example grant documents Malaysia'
+    prompts = []
+
+    def generate(prompt, **kwargs):
+        prompts.append(prompt)
+        return answer(proposed)
+
+    guard = make_search_guard(client_with_owned(), USER_ID, generate=generate,
+                              budget=llm.CoachRequestBudget.start())
+    cache, client, fake_module = _retry_cache_and_client()
+    client.search.return_value = {'results': []}
+    with (patch.dict(sys.modules, {'tavily': fake_module}),
+          patch.object(web_research, 'extract_passages', return_value={})):
+        web_research.research_evidence('legacy Malaysia', api_key='synthetic', cache=cache,
+            timeout=8, public_policy=True, single_search=True,
+            official_domains=('example.gov.my',), web_query=proposed,
+            web_query_guard=guard)
+        second = web_research.research_evidence('legacy Malaysia', api_key='synthetic', cache=cache,
+            timeout=8, public_policy=True, single_search=True,
+            official_domains=('example.gov.my',), web_query=proposed,
+            web_query_guard=guard, web_query_shorten=True)
+    assert client.search.call_count == 1
+    assert len(prompts) == 2
+    assert second.reason == 'duplicate_search' and not second.web_ran
+    assert cache.skipped_searches[-1]['reason'] == 'duplicate_search'
+
+
+@pytest.mark.parametrize('bad', ['', None, 'word ' * 30])
+def test_empty_new_wording_is_skipped_without_crashing(bad):
+    proposed = 'example grant documents Malaysia'
+    prompts = []
+
+    def generate(prompt, **kwargs):
+        prompts.append(prompt)
+        return answer(bad)
+
+    guard = make_search_guard(client_with_owned(), USER_ID, generate=generate,
+                              budget=llm.CoachRequestBudget.start())
+    cache, client, fake_module = _retry_cache_and_client()
+    client.search.return_value = {'results': []}
+    with (patch.dict(sys.modules, {'tavily': fake_module}),
+          patch.object(web_research, 'extract_passages', return_value={})):
+        web_research.research_evidence('legacy Malaysia', api_key='synthetic', cache=cache,
+            timeout=8, public_policy=True, single_search=True,
+            official_domains=('example.gov.my',), web_query=proposed, web_query_guard=guard)
+        second = web_research.research_evidence('legacy Malaysia', api_key='synthetic', cache=cache,
+            timeout=8, public_policy=True, single_search=True,
+            official_domains=('example.gov.my',), web_query=proposed,
+            web_query_guard=guard, web_query_shorten=True)
+    assert client.search.call_count == 1
+    assert len(prompts) == 2
+    assert second.reason == 'duplicate_search'
+
+
+def test_new_wording_with_owned_name_is_never_sent():
+    proposed = 'saving habits Malaysia'
+
+    def generate(prompt, **kwargs):
+        return answer('Private Laptop saving habits Malaysia'
+                      if 'already tried for this request' in prompt else proposed)
+
+    guard = make_search_guard(client_with_owned(), USER_ID, generate=generate,
+                              budget=llm.CoachRequestBudget.start())
+    cache, client, fake_module = _retry_cache_and_client()
+    with (patch.dict(sys.modules, {'tavily': fake_module}),
+          patch.object(web_research, 'extract_passages', return_value={})):
+        web_research.research_evidence('legacy Malaysia', api_key='synthetic', cache=cache,
+            timeout=8, public_policy=True, single_search=True,
+            official_domains=('example.gov.my',), web_query=proposed, web_query_guard=guard)
+        second = web_research.research_evidence('legacy Malaysia', api_key='synthetic', cache=cache,
+            timeout=8, public_policy=True, single_search=True,
+            official_domains=('example.gov.my',), web_query=proposed,
+            web_query_guard=guard, web_query_shorten=True)
+    assert client.search.call_count == 1
+    assert second.reason == 'privacy_skip_owned_name' and not second.web_ran
+    assert cache.privacy_skips[-1] == {'privacy_guard_skip': True}
 
 
 def test_slow_url_cannot_block_other_tavily_passages(monkeypatch):

@@ -1,6 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -19,59 +19,83 @@ import {
   updateAutoBackupEnabled,
   updateDataExport,
 } from '@/lib/export-backup';
-import { buildExportCsv, buildExportHtml, createExportFileName, createExportPreset } from '@/lib/export-backup-domain';
-import { setCurrentExport, writeCsvExport, writeNamedPdfExport } from '@/lib/export-files';
+import {
+  buildExportCsv,
+  buildExportHtml,
+  createExportFileName,
+  createExportPreset,
+  formatExportBackupError as errorMessage,
+  normalizeExportSelection,
+} from '@/lib/export-backup-domain';
+import { removeCachedExport, setCurrentExport, writeCsvExport, writeNamedPdfExport } from '@/lib/export-files';
 import { useAuth } from '@/lib/auth-context';
 import type { BackupRecord, ExportFormat, ExportSelection } from '@/lib/types';
-
-function errorMessage(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  if (message.includes('schema cache') || message.includes('data_exports') || message.includes('backups')) {
-    return 'Export & Backup database setup is not installed yet. Apply the module migration in Supabase, then retry.';
-  }
-  return message || 'The operation could not be completed.';
-}
 
 export default function ExportBackupScreen() {
   const insets = useSafeAreaInsets();
   const { profile, refreshProfile, session } = useAuth();
   const userId = session?.user.id;
-  const preset = useMemo(() => createExportPreset('current_month'), []);
   const [sheetFormat, setSheetFormat] = useState<ExportFormat | null>(null);
   const [generating, setGenerating] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [autoBackup, setAutoBackup] = useState(profile?.auto_backup_enabled ?? true);
   const [backups, setBackups] = useState<BackupRecord[]>([]);
+  const generatingRef = useRef(false);
+  const backingUpRef = useRef(false);
+  // Switch taps are saved one at a time, and only the newest tap is written.
+  const preferenceQueue = useRef<Promise<void>>(Promise.resolve());
+  const preferenceTap = useRef(0);
+  const preferenceSaving = useRef(0);
+  // What the server last confirmed, in case the profile refresh after a save fails.
+  const savedPreference = useRef<{ userId: string; enabled: boolean } | null>(null);
+
+  const serverPreference = useCallback(() => {
+    const saved = savedPreference.current;
+    return saved && saved.userId === userId ? saved.enabled : profile?.auto_backup_enabled ?? true;
+  }, [profile, userId]);
 
   const load = useCallback(async (refresh = false) => {
     if (!userId) return;
     if (refresh) setRefreshing(true);
     try {
-      await reconcileStaleRecords(userId, new Date(Date.now() - 15 * 60 * 1000).toISOString());
+      // Cleanup is maintenance: if it fails, the user's real backup history must still load.
+      try {
+        await reconcileStaleRecords(userId, new Date(Date.now() - 15 * 60 * 1000).toISOString());
+      } catch (error) {
+        console.warn('Unfinished export and backup records could not be cleaned up yet.', error);
+      }
       setBackups(await fetchBackups(userId, 20));
-      setAutoBackup(profile?.auto_backup_enabled ?? true);
+      if (!preferenceSaving.current) setAutoBackup(serverPreference());
     } catch (error) {
       if (!refresh) console.warn('Export and backup history could not be loaded.', error);
     } finally {
       setRefreshing(false);
     }
-  }, [profile, userId]);
+  }, [serverPreference, userId]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
-  const initialSelection = useMemo<ExportSelection>(() => ({
-    format: sheetFormat ?? 'csv',
-    startDate: preset.startDate,
-    endDate: preset.endDate,
-    contents: ['transaction', 'budget', 'savings'],
-  }), [preset.endDate, preset.startDate, sheetFormat]);
+  const initialSelection = useMemo<ExportSelection>(() => {
+    // Worked out each time the sheet opens, so an app left open into a new month starts on that month.
+    const preset = createExportPreset('current_month');
+    return {
+      format: sheetFormat ?? 'csv',
+      startDate: preset.startDate,
+      endDate: preset.endDate,
+      contents: ['transaction', 'budget', 'savings'],
+    };
+  }, [sheetFormat]);
   const lastBackup = backups.find((backup) => backup.status === 'completed');
 
-  async function generateExport(selection: ExportSelection) {
-    if (!userId) return;
+  async function generateExport(chosen: ExportSelection) {
+    // A ref, not state, so a fast second tap is blocked before the next render.
+    if (!userId || generatingRef.current) return;
+    generatingRef.current = true;
     setGenerating(true);
+    const selection = normalizeExportSelection(chosen);
     let exportId: string | null = null;
+    let generatedUri: string | null = null;
     try {
       const fileName = createExportFileName(selection);
       const record = await createDataExport(userId, selection, fileName);
@@ -82,24 +106,37 @@ export default function ExportBackupScreen() {
       const generated = selection.format === 'csv'
         ? writeCsvExport(fileName, buildExportCsv(source, selection))
         : await writeNamedPdfExport(fileName, buildExportHtml(source, selection));
+      generatedUri = generated.uri;
       await updateDataExport(record.id, userId, {
         status: 'completed',
         file_size_bytes: generated.size,
         completed_at: new Date().toISOString(),
       });
-      setCurrentExport({ ...generated, fileName, format: selection.format });
+      setCurrentExport({ ...generated, fileName, format: selection.format, ownerId: userId });
+      generatedUri = null;
       setSheetFormat(null);
       router.push('/export-backup/success' as never);
     } catch (error) {
+      // A file of financial data must not stay in the cache when the export did not finish.
+      if (generatedUri) {
+        try {
+          removeCachedExport(generatedUri);
+        } catch (removeError) {
+          console.warn('An unfinished export file could not be removed from the cache.', removeError);
+        }
+      }
       if (exportId) await updateDataExport(exportId, userId, { status: 'failed' }).catch(() => undefined);
       appDialog.open('Export failed', errorMessage(error));
     } finally {
+      generatingRef.current = false;
       setGenerating(false);
     }
   }
 
   async function createManualBackup() {
-    if (!userId || backingUp) return;
+    // A ref, not state, so a fast second tap cannot start a second backup.
+    if (!userId || backingUpRef.current) return;
+    backingUpRef.current = true;
     setBackingUp(true);
     try {
       await performCloudBackup(userId, 'manual');
@@ -108,21 +145,39 @@ export default function ExportBackupScreen() {
     } catch (error) {
       appDialog.open('Backup failed', errorMessage(error));
     } finally {
+      backingUpRef.current = false;
       setBackingUp(false);
     }
   }
 
-  async function changeAutoBackup(enabled: boolean) {
+  function changeAutoBackup(enabled: boolean) {
     if (!userId) return;
-    const previous = autoBackup;
+    const owner = userId;
+    const tap = ++preferenceTap.current;
+    preferenceSaving.current += 1;
     setAutoBackup(enabled);
-    try {
-      await updateAutoBackupEnabled(userId, enabled);
-      await refreshProfile();
-    } catch (error) {
-      setAutoBackup(previous);
-      appDialog.open('Could not update preference', errorMessage(error));
-    }
+    preferenceQueue.current = preferenceQueue.current.then(async () => {
+      // A newer tap is waiting, so this older choice is never written.
+      if (tap !== preferenceTap.current) return;
+      try {
+        const saved = await updateAutoBackupEnabled(owner, enabled);
+        savedPreference.current = { userId: owner, enabled: saved };
+      } catch (error) {
+        if (tap === preferenceTap.current) {
+          setAutoBackup(serverPreference());
+          appDialog.open('Could not update preference', errorMessage(error));
+        }
+        return;
+      }
+      // The choice is already saved; a failed profile refresh must not undo it on screen.
+      try {
+        await refreshProfile();
+      } catch (error) {
+        console.warn('The saved backup preference could not be reloaded.', error);
+      }
+    }).finally(() => {
+      preferenceSaving.current -= 1;
+    });
   }
 
   return (

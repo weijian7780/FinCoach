@@ -1,6 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Crypto from 'expo-crypto';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,6 +15,7 @@ import { emitBudgetAlertsAfterTransactionChange } from '@/lib/alert-events';
 import { summarizeBudgetAlerts } from '@/lib/alerts-domain';
 import { useAuth } from '@/lib/auth-context';
 import { parseMoney } from '@/lib/savings-domain';
+import { showTab } from '@/lib/show-tab';
 import { fetchProfile } from '@/lib/profile';
 import { buildProfileIncomeDraft, findSimilarIncomeEntries, transactionMatchesInput, type TransactionFormInput, type TransactionType, validateTransactionInput } from '@/lib/transaction-domain';
 import { createTransactionWithRecovery, fetchIncomeCandidates, fetchTransaction, fetchTransactionCategories, TransactionDraftConflictError, updateTransaction } from '@/lib/transactions';
@@ -24,6 +25,7 @@ const today = malaysiaToday;
 
 export default function ManageTransactionScreen() {
   const insets = useSafeAreaInsets();
+  const navigation = useNavigation();
   const params = useLocalSearchParams<{ transactionId?: string; prefill?: string }>();
   const transactionId = params.transactionId?.trim() || null;
   const profileIncome = params.prefill === 'profile_income' && !transactionId;
@@ -100,13 +102,13 @@ export default function ManageTransactionScreen() {
       // Shown in-app as well, so the warning never depends on push delivery alone.
       const summary = summarizeBudgetAlerts(await emitBudgetAlertsAfterTransactionChange(userId!, previous, current));
       if (summary) await appDialog.open(summary.title, summary.message);
-      router.replace('/transactions' as never);
+      showTab(navigation, 'transactions');
     } catch {
       appDialog.open(
         'Transaction saved',
         'The transaction is safe, but its budget alert could not synchronize. Retry the alert sync now?',
         [
-          { text: 'Continue', onPress: () => router.replace('/transactions' as never) },
+          { text: 'Continue', onPress: () => showTab(navigation, 'transactions') },
           { text: 'Retry sync', onPress: () => void syncBudgetAlerts(previous, current) },
         ],
       );
@@ -140,7 +142,7 @@ export default function ManageTransactionScreen() {
       const details = matches.slice(0, 5).map((entry) => `${entry.transaction_date}: ${entry.source} — RM ${Number(entry.amount).toFixed(2)}`).join('\n');
       await appDialog.open('Similar income already recorded', `${details || 'Several payments of this amount already exist this month.'}\n\n${candidates.truncated ? 'The results are limited. Review existing entries before continuing. ' : ''}Record another payment only if you received this money separately.`, [
         { text: 'Cancel', style: 'cancel' },
-        { text: 'Review entries', onPress: () => { router.replace('/transactions' as never); } },
+        { text: 'Review entries', onPress: () => { showTab(navigation, 'transactions'); } },
         { text: 'Record another payment', onPress: () => { decision.value = 'record'; } },
       ]);
       return alive.current && decision.value === 'record';

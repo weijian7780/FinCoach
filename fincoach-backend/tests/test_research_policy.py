@@ -149,6 +149,71 @@ def test_search_failure_remains_distinct_from_no_answering_evidence():
     assert "web verification" in result.assessment.missing
 
 
+def test_retry_that_would_repeat_gets_new_public_wording_and_is_searched():
+    """Live sequence: one search, checker restates the gap, retry must differ."""
+    import sys
+
+    from app import config
+    from app.rag.search_privacy import make_search_guard
+    from tests.test_category_interpretation_contract import StoredClient, USER_ID, stored_rows
+
+    first = "Example grant documents Malaysia"
+    alternative = "Example grant application steps Malaysia"
+    content = "The Example grant application requires the applicant to submit an application form."
+    url = "https://example.gov.my/apply"
+    plan = QuestionPlan("example grant application", False, True, "stable", part_tracking=True,
+        required_facts=("documents required to apply for the Example grant",),
+        part_domains=("finance",), part_entities=((),), part_ids=("p1",),
+        search_query="Example grant documents Malaysia",
+        part_search_queries=("Example grant documents Malaysia",))
+    partial = {
+        "status": "partial", "missing": [first], "conflicting": False,
+        "jurisdiction_matches": True, "period_matches": True,
+        "support": [{"source_id": 1, "quote": content}],
+        "coverage": [{"part_id": "p1", "status": "reported", "support_indices": [1],
+                      "resolution": "direct", "complete": False,
+                      "evidence_requirement": "explanatory"}],
+    }
+    sufficient = {**partial, "status": "sufficient", "missing": [],
+                  "coverage": [{**partial["coverage"][0], "complete": True}]}
+    assessments = {"count": 0}
+    rewrite_prompts = []
+
+    def generate(prompt, **kwargs):
+        if kwargs.get("stage_name") == "search_privacy_rewrite":
+            rewrite_prompts.append(prompt)
+            phrase = alternative if "already tried for this request" in prompt else first
+            return _reply({"search_query": phrase, "general_public": True,
+                           "same_financial_subject": True, "contains_personal_context": False})
+        assessments["count"] += 1
+        # The first pass already ran; the retry needs only one successful recheck.
+        return _reply(sufficient if assessments["count"] >= 2 else partial)
+
+    generator = MagicMock(side_effect=generate)
+    guard = make_search_guard(StoredClient(stored_rows(["Food"])), USER_ID,
+        generate=generator, budget=CoachRequestBudget.start())
+    client = MagicMock()
+    client.search.return_value = {"results": [
+        {"title": "Example grant", "url": url, "content": content, "score": .9}]}
+    with (
+        patch.dict(sys.modules, {"tavily": SimpleNamespace(TavilyClient=lambda **kw: client)}),
+        patch.object(config, "COACH_PUBLIC_SOURCE_CACHE_ENABLED", False),
+        patch("app.rag.research_policy.extract_passages", return_value={}),
+    ):
+        result = run_research_policy(
+            plan, [], generate=generator, budget=CoachRequestBudget.start(),
+            api_key="test", web_enabled=True, max_results=4, timeout=8,
+            web_query_guard=guard,
+        )
+    assert [call.kwargs["query"] for call in client.search.call_args_list] == [first, alternative]
+    assert not result.diagnostics["skipped_searches"]
+    assert result.web_used is True
+    assert result.failure is None
+    assert len(rewrite_prompts) == 2
+    assert "already tried for this request" in rewrite_prompts[1]
+    assert first in rewrite_prompts[1]
+
+
 def test_contextual_current_rule_fails_honestly_through_service():
     from app.rag.service import CoachingService
 

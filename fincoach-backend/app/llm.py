@@ -5,15 +5,21 @@ prompt — so the RAG pipeline (retrieval + prompt building) is fully testable b
 you pick a provider.
 """
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 import json
 import logging
 import os
 import random
+import ssl
 from time import monotonic, sleep
 from typing import Any, Callable
 from urllib.parse import urlparse
+
+import certifi
+
 from app.llm_observability import completion_metadata, RESULT_METADATA_FIELDS
 from app.model_capabilities import fit_request, structured_response_format
+from app.provider_pause import guarded, paused_last
 
 from app.config import (
     COACH_WRITER_FALLBACK_BASE_URL,
@@ -216,13 +222,28 @@ def _writer_fallback_provider() -> _Provider:
     key = os.environ.get(COACH_WRITER_FALLBACK_API_KEY_ENV, "")
     if not all((COACH_WRITER_FALLBACK_BASE_URL, key, COACH_WRITER_FALLBACK_MODEL)):
         raise RuntimeError("The coaching writer fallback provider is not configured.")
-    if urlparse(COACH_WRITER_FALLBACK_BASE_URL).hostname != "openrouter.ai":
+    if urlparse(COACH_WRITER_FALLBACK_BASE_URL).hostname not in {
+        "openrouter.ai", "api.experientiallabs.ai"
+    }:
         raise RuntimeError("The coaching writer fallback requires OpenRouter privacy controls.")
     return _Provider("writer_fallback", COACH_WRITER_FALLBACK_BASE_URL, key,
                      COACH_WRITER_FALLBACK_MODEL)
 
 
+def _paused_last(providers: list[_Provider]) -> list[_Provider]:
+    """Keep the configured order, but try a rate-limited provider last.
+
+    Bounded loops (request reading allows two calls) then spend their attempts
+    on a provider that can answer, including its own corrective retry.
+    """
+    return paused_last(providers)
+
+
 def _writing_providers() -> list[_Provider]:
+    return _paused_last(_writing_providers_configured())
+
+
+def _writing_providers_configured() -> list[_Provider]:
     if not _writer_fallback_enabled():
         if COACH_WRITER_PROVIDER_ORDER == "fallback_first":
             raise RuntimeError("The preferred coaching writer is not configured.")
@@ -370,6 +391,15 @@ def _provider_request_policy(
 ) -> _ProviderRequestPolicy:
     """Resolve the exact request protocol supported by one provider and route."""
     if provider.role == "writer_fallback":
+        if urlparse(provider.base_url).hostname == "api.experientiallabs.ai":
+            # 2026-11-10: direct GPT-6 Luna endpoint (OpenAI-compatible).
+            return _ProviderRequestPolicy(
+                reasoning_mode="disabled",
+                extra_body={"reasoning": {"enabled": False}},
+                supports_temperature=True, supports_tool_choice=True,
+                replays_reasoning_content=False,
+                telemetry_label="experiential_writer_nonthinking",
+            )
         if urlparse(provider.base_url).hostname != "openrouter.ai":
             raise RuntimeError("Writer fallback privacy controls require OpenRouter.")
         return _ProviderRequestPolicy(
@@ -598,6 +628,10 @@ def generate_result(
 
 
 def _structured_providers() -> list[_Provider]:
+    return _paused_last(_structured_providers_configured())
+
+
+def _structured_providers_configured() -> list[_Provider]:
     """Change attempt order without changing role-specific request rules or budgets."""
     providers = _providers()
     if COACH_STRUCTURED_PROVIDER_ORDER == "writer_first":
@@ -672,6 +706,19 @@ def generate_structured_result(
     if last_error is not None:
         raise last_error
     raise TimeoutError("No time remains for structured research planning.")
+
+
+@lru_cache(maxsize=1)
+def _trusted_certificates() -> ssl.SSLContext:
+    return ssl.create_default_context(cafile=certifi.where())
+
+
+def ai_connection(timeout_seconds: float):
+    """A connection for one AI call. The trusted certificates are loaded once per process, which
+    takes longer than the rest of setting it up; the connection itself is never shared."""
+    from openai import DefaultHttpxClient
+
+    return DefaultHttpxClient(verify=_trusted_certificates(), timeout=timeout_seconds)
 
 
 def generate_validated_interpretation(prompt, *, response_schema, validate, budget):
@@ -770,6 +817,19 @@ def generate_extraction_json(
     providers = _providers()
     if not providers:
         return None
+    # 2026-11-10: receipt cleanup keeps its own model when the coach primary changes.
+    receipt_model = os.environ.get("RECEIPT_CLEANUP_PRIMARY_MODEL", "").strip()
+    if receipt_model:
+        receipt_url = os.environ.get("RECEIPT_CLEANUP_PRIMARY_BASE_URL", "").strip()
+        receipt_key = os.environ.get(
+            os.environ.get("RECEIPT_CLEANUP_PRIMARY_API_KEY_ENV", "").strip() or "-", "")
+        providers = [
+            replace(p, model=receipt_model,
+                    base_url=receipt_url or p.base_url,
+                    api_key=receipt_key or p.api_key)
+            if p.role == "primary" else p
+            for p in providers
+        ]
     from openai import OpenAI
 
     for provider in providers:
@@ -860,6 +920,7 @@ def _generate_with_provider(
         # A mobile request has one bounded latency budget. User-triggered retries
         # reuse the same idempotency key instead of hiding another provider attempt.
         max_retries=0,
+        http_client=ai_connection(timeout_seconds),
     )
     request = {
         "model": provider.model,
@@ -908,7 +969,8 @@ def _generate_with_provider(
 
     started = monotonic()
     try:
-        response = client.chat.completions.create(**request)
+        response = guarded(provider.base_url, provider.model,
+                           lambda: client.chat.completions.create(**request))
     except Exception as exc:
         logger.warning(
             json.dumps(
@@ -1114,11 +1176,11 @@ def _generate_agent_with_provider(
         request = fit_request(provider.base_url, request)
         started = monotonic()
         try:
-            response = _call_with_openrouter_backoff(
+            response = guarded(provider.base_url, provider.model, lambda: _call_with_openrouter_backoff(
                 lambda: client.chat.completions.create(**request),
                 provider,
                 budget or CoachRequestBudget.start(),
-            )
+            ))
         except Exception as exc:
             logger.warning(
                 json.dumps(
@@ -1301,7 +1363,8 @@ def _generate_agent_with_provider(
     final_request = fit_request(provider.base_url, final_request)
     started = monotonic()
     try:
-        response = client.chat.completions.create(**final_request)
+        response = guarded(provider.base_url, provider.model,
+                           lambda: client.chat.completions.create(**final_request))
     except Exception as exc:
         logger.warning(
             json.dumps(

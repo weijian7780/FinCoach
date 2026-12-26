@@ -1,5 +1,5 @@
 import { LatestRequestGate } from './request-gate';
-import { canPublish, knowledgeProvenanceLabel, knowledgeSaveNotice, validateKnowledgeContent, validateKnowledgeSave } from './knowledge-editor';
+import { canPublish, knowledgeProvenanceLabel, knowledgeSaveNotice, restoredNotice, validateKnowledgeContent, validateKnowledgeSave } from './knowledge-editor';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
 
@@ -8,7 +8,7 @@ type Tab = 'Accounts' | 'Knowledge base';
 type Account = { user_id: string; role: string; status: string; email: string; display_name: string; created_at: string; last_sign_in_at: string | null };
 type Source = { id: string; title: string; source_key: string; archived: boolean; published_revision_id: string | null; latest_revision_id: string | null; updated_at: string };
 type Revision = { id: string; title: string; content?: string; source_urls?: string[]; checked_at: string | null; status: string; created_at: string; chunk_count: number; error_message: string | null; file_path: string | null };
-type Detail = { source: Source; latest: Revision | null; revisions: Revision[] };
+type Detail = { source: Source; latest: Revision | null; revisions: Revision[]; rolled_back?: boolean };
 type Editor = { title: string; content: string; urls: string; checked_at: string; upload_id?: string; expected_revision_id?: string | null };
 type Preview = { chunk_count: number; excerpts: string[]; stale: boolean };
 const tabs: Tab[] = ['Accounts', 'Knowledge base'];
@@ -300,7 +300,7 @@ export function App() {
       }
       current = await openSource(target.source_id, true);
     }
-    setNotice(knowledgeSaveNotice(current?.latest?.status));
+    setNotice(current?.rolled_back ? '' : knowledgeSaveNotice(current?.latest?.status));
     await loadPage();
   }
 
@@ -355,8 +355,8 @@ export function App() {
         <div className="actions"><button disabled={busy} onClick={() => setEditorStep('add')}>← Back to add content</button><button className="primary" disabled={busy || saveUncertain} onClick={() => run(() => saveDocument(true))}>{busy ? 'Saving…' : 'Next → Publish'}</button><button disabled={busy || saveUncertain || (!dirty && !!detail)} onClick={() => run(() => saveDocument(false))}>Save draft</button></div>
       </>}
       {editorStep === 'publish' && detail && <div className="publish-review">
-        <div className="panel-toolbar"><h3>{detail.latest?.title || detail.source.title}</h3>{detail.source.archived ? badge('archived') : revisionBadge(detail.latest?.status || 'draft')}</div>
-        {detail.source.archived ? (canPublish(detail) ? <p>This document is archived. Publish to make this version available to the AI coach again.</p> : <p>This document is archived and excluded from new knowledge searches.</p>) : ['queued', 'processing'].includes(detail.latest?.status || '') ? <p role="status">Processing your document. You can leave this page and return later. Publication still needs your confirmation.</p> : detail.latest?.status === 'ready' ? <p>Ready to publish. Confirm below to make this version available to the AI coach.</p> : detail.latest?.status === 'published' ? <p>This version is published and available to the AI coach.</p> : <p>Your draft is saved. Retry processing before publishing.</p>}
+        <div className="panel-toolbar"><h3>{detail.latest?.title || detail.source.title}</h3>{detail.source.archived ? badge('archived') : !detail.rolled_back && revisionBadge(detail.latest?.status || 'draft')}</div>
+        {detail.rolled_back ? <p>{restoredNotice(detail.source.archived)}</p> : detail.source.archived ? (canPublish(detail) ? <p>This document is archived. Publish to make this version available to the AI coach again.</p> : <p>This document is archived and excluded from new knowledge searches.</p>) : ['queued', 'processing'].includes(detail.latest?.status || '') ? <p role="status">Processing your document. You can leave this page and return later. Publication still needs your confirmation.</p> : detail.latest?.status === 'ready' ? <p>Ready to publish. Confirm below to make this version available to the AI coach.</p> : detail.latest?.status === 'published' ? <p>This version is published and available to the AI coach.</p> : <p>Your draft is saved. Retry processing before publishing.</p>}
         {detail.latest?.error_message && <div className="alert error">{detail.latest.error_message}</div>}
         <details className="content-review"><summary>Review saved content</summary><pre>{detail.latest?.content}</pre><p className="muted small">{detail.latest?.source_urls?.join(' · ')} · {detail.latest?.checked_at ? `Accuracy checked ${detail.latest.checked_at}` : 'Accuracy not independently checked'}</p></details>
         <div className="actions"><button disabled={busy} onClick={() => setEditorStep('review')}>← Back to review</button><button className="primary" disabled={busy || dirty || !canPublish(detail)} onClick={() => setConfirmation({ action: 'publish', revisionId: detail.source.latest_revision_id })}>Publish</button>{!detail.source.archived && ['draft', 'failed'].includes(detail.latest?.status || '') && <button disabled={busy} onClick={() => run(() => saveDocument(true))}>Retry processing</button>}</div>

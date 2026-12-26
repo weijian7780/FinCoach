@@ -1,6 +1,6 @@
 """Grounded prompt construction with explicit trust boundaries."""
 
-from app.config import COACH_HISTORY_CHAR_LIMIT, COACH_RESEARCH_MAX_WORDS
+from app.config import COACH_HISTORY_CHAR_LIMIT, COACH_HISTORY_LIMIT, COACH_RESEARCH_MAX_WORDS
 from app.rag.action_policy import (
     has_structured_action_ui,
     is_unverified_action_claim,
@@ -189,6 +189,12 @@ def _bounded_transcript(question: str, history: list[dict], history_limit: int) 
     )
 
 
+def conversation_so_far(question: str, history: list[dict]) -> str:
+    """The earlier messages an answer may need, or "" at the start of a conversation."""
+    earlier = _bounded_transcript(question, history, COACH_HISTORY_LIMIT)
+    return "" if earlier.startswith("No earlier messages") else earlier
+
+
 def build_casual_prompt(
     question: str,
     history: list[dict],
@@ -206,8 +212,11 @@ def build_casual_prompt(
 
 Reply naturally to the current message in 60 words or fewer.
 Do not use the Insight, Recommended action, or Educational guidance headings.
-Do not claim to have read the user's finances.
-Free chat cannot create, update, or delete FinCoach records.
+This reply did not look at the user's records. FinCoach can look them up when the user
+asks about their spending, budget, savings goals or reminders, so never say that you
+cannot read or see their records. Do not claim to have read them for this reply.
+Free chat cannot create, update, or delete FinCoach records, so never offer to set up,
+create or change a budget, goal, reminder or report. Offer to look one up instead.
 Never claim an app action succeeded unless a structured action result proves it.
 Never recommend or name a specific bank, provider, e-wallet, app, card, broker, fund,
 insurance product, coin, or stock. Point the user to an official source to compare options.

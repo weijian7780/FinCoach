@@ -7,6 +7,11 @@ export function backupCounts(data: BackupSourceData): BackupCounts {
   return Object.fromEntries(backupSections.map(key => [key, Array.isArray(data[key]) ? data[key]!.length : data[key] ? 1 : 0])) as BackupCounts;
 }
 
+/** The only attachment types a backup copies, each with its saved file extension. */
+export const backupAttachmentExtensions: Readonly<Record<string, string>> = {
+  'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp',
+};
+
 export function attachmentReferences(data: BackupSourceData) {
   const refs: { bucket: BackupAttachment['bucket']; path: string }[] = [];
   for (const t of data.transactions) if (t.receipt_image_path) refs.push({ bucket: 'receipts', path: t.receipt_image_path });
@@ -34,7 +39,9 @@ export function validateV2Document(document: FinancialBackupDocumentV2) {
     if (!['receipts', 'financial-reports', 'category-icons'].includes(asset.bucket) || keys.has(key) ||
       !safeOwnerPath(asset.path, document.userId) || !safeOwnerPath(asset.backupPath, document.userId) ||
       !Number.isSafeInteger(asset.size) || asset.size <= 0 || !/^[a-f0-9]{64}$/.test(asset.checksumSha256) ||
-      typeof asset.contentType !== 'string') throw new Error('Invalid backup attachment manifest.');
+      typeof asset.contentType !== 'string' || !Object.prototype.hasOwnProperty.call(backupAttachmentExtensions, asset.contentType)) {
+      throw new Error('Invalid backup attachment manifest.');
+    }
     keys.add(key);
   }
   if (keys.size !== references.length || references.some(ref => !keys.has(`${ref.bucket}/${ref.path}`))) {

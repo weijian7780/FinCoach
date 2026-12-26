@@ -1,5 +1,5 @@
 import { fileURLToPath, URL } from 'node:url';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
   resolve: {
@@ -10,5 +10,7 @@ export default defineConfig({
   test: {
     clearMocks: true,
     environment: 'node',
+    // .test-tmp holds archived review reproductions of bugs that are now fixed.
+    exclude: [...configDefaults.exclude, '.test-tmp/**'],
   },
 });

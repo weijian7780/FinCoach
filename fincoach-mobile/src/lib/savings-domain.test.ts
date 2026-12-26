@@ -6,6 +6,7 @@ import {
   getGoalStatus,
   getSavingsMetrics,
   getSavingsSuggestion,
+  parseAllowance,
   parseMoney,
   isoDateToLocalDate,
   todayIsoDate,
@@ -27,6 +28,23 @@ describe('money helpers', () => {
     expect(parseMoney('-1')).toBeNull();
     expect(parseMoney('1.2.3')).toBeNull();
     expect(parseMoney('RM 12')).toBeNull();
+  });
+
+  test('reads a monthly allowance the way people write it', () => {
+    expect(parseAllowance('1,500')).toBe(1500);
+    expect(parseAllowance(' 1,234,567.50 ')).toBe(1234567.5);
+    expect(parseAllowance('1500')).toBe(1500);
+    expect(parseAllowance('1500.')).toBe(1500);
+    expect(parseAllowance('0')).toBe(0);
+  });
+
+  test('tells an empty allowance apart from one it cannot read', () => {
+    expect(parseAllowance('')).toBeNull();
+    expect(parseAllowance('   ')).toBeNull();
+    // "1,5" could mean 1.5 or 15, so it is refused rather than guessed.
+    for (const value of ['-200', '1,5', '15,00', ',500', '1,500,', '1.2.3', 'abc', '1 500']) {
+      expect(parseAllowance(value)).toBeUndefined();
+    }
   });
 
   test('formats dates using the local calendar day', () => {

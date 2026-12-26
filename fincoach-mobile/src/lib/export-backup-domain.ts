@@ -41,9 +41,26 @@ export function createExportPreset(preset: ExportPreset, now = new Date()) {
   };
 }
 
+const exportContentOrder: ExportContentType[] = ['transaction', 'budget', 'savings', 'report'];
+
+/** One entry per section, always in the same order, whatever order they were ticked in. */
+export function normalizeExportContents(contents: readonly ExportContentType[]) {
+  return exportContentOrder.filter((content) => contents.includes(content));
+}
+
+/** Dates typed with stray spaces are still the same dates. */
+export function normalizeExportSelection(selection: ExportSelection): ExportSelection {
+  return {
+    ...selection,
+    startDate: selection.startDate.trim(),
+    endDate: selection.endDate.trim(),
+    contents: normalizeExportContents(selection.contents),
+  };
+}
+
 export function validateExportSelection(selection: ExportSelection) {
-  const start = parseDate(selection.startDate);
-  const end = parseDate(selection.endDate);
+  const start = parseDate(selection.startDate.trim());
+  const end = parseDate(selection.endDate.trim());
   if (!start || !end) return 'Enter valid start and end dates.';
   if (start.getTime() > end.getTime()) return 'Start date must be on or before end date.';
   if (!selection.contents.length) return 'Select at least one data section.';
@@ -85,10 +102,10 @@ function csvTransactions(source: ExportSourceData, selection: ExportSelection) {
       [
         transaction.transaction_date,
         escapeCsv(transaction.description),
-        escapeCsv(transaction.category.name),
-        transaction.category.type,
+        escapeCsv(transaction.category?.name),
+        escapeCsv(transaction.category?.type),
         money(transaction.amount),
-        transaction.source,
+        escapeCsv(transaction.source),
       ].join(',') + '\r\n';
   }
   return output;
@@ -135,7 +152,10 @@ function csvReports(source: ExportSourceData, selection: ExportSelection) {
 }
 
 function malaysiaReportDate(value: string) {
-  return new Date(new Date(value).getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const time = new Date(value).getTime();
+  // An unreadable date falls outside every range instead of crashing the export.
+  if (Number.isNaN(time)) return '';
+  return new Date(time + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
 export function buildExportCsv(source: ExportSourceData, selection: ExportSelection) {
@@ -145,7 +165,7 @@ export function buildExportCsv(source: ExportSourceData, selection: ExportSelect
     savings: () => csvSavings(source),
     report: () => csvReports(source, selection),
   };
-  return `\uFEFF${selection.contents.map((content) => sections[content]()).join('\r\n')}`;
+  return `\uFEFF${normalizeExportContents(selection.contents).map((content) => sections[content]()).join('\r\n')}`;
 }
 
 function escapeHtml(value: unknown) {
@@ -176,8 +196,8 @@ export function buildExportHtml(source: ExportSourceData, selection: ExportSelec
           .map((item) => [
             item.transaction_date,
             item.description,
-            item.category.name,
-            item.category.type,
+            item.category?.name,
+            item.category?.type,
             money(item.amount),
             item.source,
           ]),
@@ -310,6 +330,23 @@ export function validateBackupDocument(
     throw new Error('Invalid backup file.');
   }
   return document.schemaVersion === 2 ? validateV2Document(document as unknown as FinancialBackupDocumentV2) : document as FinancialBackupDocumentV1;
+}
+
+const missingSetupMessage = 'Export & Backup database setup is not installed yet. Apply the module migration in Supabase, then retry.';
+
+/** Supabase returns plain { message, code } objects, not Error instances, so read
+ * the message from either. The setup notice is only for a truly missing table or function. */
+export function formatExportBackupError(error: unknown, fallback = 'The operation could not be completed.') {
+  const record = error && typeof error === 'object' ? error as { message?: unknown; code?: unknown } : null;
+  const message = error instanceof Error ? error.message
+    : typeof record?.message === 'string' ? record.message
+      : typeof error === 'string' ? error : '';
+  const code = typeof record?.code === 'string' ? record.code : '';
+  const missingObject = ['PGRST205', 'PGRST202', '42P01', '42883'].includes(code) ||
+    (/\b(data_exports|export_contents|backups|financial_backup\w*|restore_financial_backup\w*)\b/.test(message) &&
+      /schema cache|does not exist|could not find/i.test(message));
+  if (missingObject) return missingSetupMessage;
+  return message.trim() || fallback;
 }
 
 /** A SQLSTATE (5 chars, letters allowed, e.g. 40P01) or PostgREST code means the

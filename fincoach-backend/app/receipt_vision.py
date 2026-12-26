@@ -86,7 +86,7 @@ def _decision_errors(payload: dict[str, Any], lines: list[Any]) -> list[str]:
 
 
 def verify_receipt_image(image_bytes: bytes, lines: list[Any], *, schema=None,
-                         instruction=None, validator=None) -> dict[str, Any] | None:
+                         instruction=None, validator=None, custom_categories=()) -> dict[str, Any] | None:
     """Verify once, repairing an invalid contract at most once within one deadline."""
     if not config.GEMINI_API_KEY:
         return None
@@ -117,6 +117,8 @@ def verify_receipt_image(image_bytes: bytes, lines: list[Any], *, schema=None,
                     break
                 raise TimeoutError("Receipt verification budget is below Gemini's 10-second minimum")
             request = {"ocrLines": indexed}
+            if custom_categories:
+                request["customCategories"] = custom_categories
             if errors:
                 request["repairErrors"] = errors[:30]
                 request["previousResponse"] = payload

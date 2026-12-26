@@ -18,7 +18,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.config import COACH_WRITE_ACTIONS_ENABLED
-from app.llm import CoachRequestBudget, generate_validated_interpretation
+from app.llm import CoachRequestBudget, generate_structured_result, generate_validated_interpretation
 from app.rag.research_policy import (
     _DEFINITIONAL_FACTS,
     QuestionPlan,
@@ -91,19 +91,48 @@ class Category(StrictModel):
         return self
 
 
+ProfileField = Literal["name", "income_source", "monthly_allowance", "financial_status",
+                       "coaching_style", "year_of_study"]
+
+
 class ReadProposal(StrictModel):
     operation: Operation
     period: Period = Field(default_factory=Period)
     category: Category
-    merchant: str | None = Field(default=None, max_length=120)
+    # The descriptions below reach the model inside the JSON schema (structured
+    # output and the prompt). They say which operation uses each field, so the
+    # model leaves the others at their defaults instead of being rejected.
+    merchant: str | None = Field(
+        default=None, max_length=120,
+        description="Merchant or shop text filter. search_transactions only; null for every other operation.")
     amount: str | None = Field(default=None, max_length=30)
-    transaction_type: Literal["expense", "income"] | None = None
-    result_mode: Literal["list", "count", "expense_total"] = "list"
-    limit: int = Field(default=20, ge=1, le=50)
+    transaction_type: Literal["expense", "income"] | None = Field(
+        default=None,
+        description="search_transactions only (expense or income). null for every other operation; "
+                    "spending reads already count expenses only.")
+    result_mode: Literal["list", "count", "expense_total"] = Field(
+        default="list",
+        description="search_transactions only: list, count or expense_total. "
+                    "Keep list for every other operation.")
+    limit: int = Field(
+        default=20, ge=1, le=50,
+        description="search_transactions only: how many transactions to list. "
+                    "Keep 20 for every other operation.")
     goal_name: str | None = Field(default=None, max_length=120)
-    compare_previous_period: bool = False
-    metric: Literal["spending", "budget"] = "spending"
-    baseline: str | None = None
+    compare_previous_period: bool = Field(
+        default=False,
+        description="get_spending_summary or get_financial_overview only. Always false for "
+                    "get_period_comparison: list both months in period.months instead.")
+    metric: Literal["spending", "budget"] = Field(
+        default="spending",
+        description="get_period_comparison only: spending or budget. Keep spending for every other operation.")
+    baseline: str | None = Field(
+        default=None,
+        description="get_period_comparison only: null, or one YYYY-MM month that is also listed in "
+                    "period.months. null for every other operation.")
+    # Only for get_financial_profile: the profile details the user asked about.
+    # Empty means the whole profile.
+    profile_fields: list[ProfileField] = Field(default_factory=list, max_length=6)
 
 
 def _valid_search_query(value):
@@ -228,6 +257,10 @@ class ActionRequest(StrictModel):
     explicit: bool = True
 
 
+# The model's text for the user is stopped at this length, even mid-sentence.
+_USER_TEXT_LIMIT = 240
+
+
 class IntentProposal(StrictModel):
     route: Literal["casual", "personal_finance", "financial_education", "combined"]
     # retry: repeat the previous accepted request; code rebuilds it from context.
@@ -236,8 +269,8 @@ class IntentProposal(StrictModel):
     public: PublicProposal | None = None
     response_language: str = Field(default="en", pattern=r"^[a-z]{2,3}(?:-[A-Za-z]{2,8})?$")
     requested_output: Literal["summary", "breakdown", "list", "count", "comparison", "advice"] = "summary"
-    clarification: str | None = Field(default=None, max_length=240)
-    unsupported_reason: str | None = Field(default=None, max_length=240)
+    clarification: str | None = Field(default=None, max_length=_USER_TEXT_LIMIT)
+    unsupported_reason: str | None = Field(default=None, max_length=_USER_TEXT_LIMIT)
     # Every app action the user asked for, in order. Reported only: code
     # decides, and an app action is never executed from this field alone.
     actions: list[ActionRequest] = Field(default_factory=list, max_length=3)
@@ -356,6 +389,32 @@ def _period(period: Period, today: date) -> tuple[date | None, date | None]:
     return None, None
 
 
+# These reads are calculated for one whole calendar month.
+_MONTH_READS = frozenset({"get_budget_status", "get_category_budget_recommendation", "get_financial_overview",
+                          "predict_savings", "get_weekly_savings_plan"})
+
+# Shown when someone asks for savings or a budget over a longer period.
+_ONE_MONTH_MESSAGES = {
+    "en": "I can only work out savings and budgets one month at a time, not for a longer period. Which month "
+          "should I use, for example this month or next month?",
+    "ms": "Saya hanya boleh mengira simpanan dan bajet untuk satu bulan pada satu masa, bukan untuk tempoh yang "
+          "lebih panjang. Bulan mana yang patut saya gunakan, contohnya bulan ini atau bulan depan?",
+    "zh": "我一次只能计算一个月的储蓄和预算，不能计算更长的时间。请问要看哪个月？例如这个月或下个月。",
+    "ta": "சேமிப்பையும் பட்ஜெட்டையும் ஒரு நேரத்தில் ஒரு மாதத்திற்கு மட்டுமே என்னால் கணக்கிட முடியும். "
+          "எந்த மாதத்தைப் பயன்படுத்தட்டும்? உதாரணமாக, இந்த மாதம் அல்லது அடுத்த மாதம்.",
+}
+# Asked when it is not certain which period the message means.
+_WHICH_MONTH_MESSAGES = {
+    "en": "Which month do you mean, for example this month or next month? I work out savings and budgets one month at "
+          "a time.",
+    "ms": "Bulan mana yang anda maksudkan, contohnya bulan ini atau bulan depan? Saya mengira simpanan dan bajet untuk "
+          "satu bulan pada satu masa.",
+    "zh": "你指的是哪个月？例如这个月或下个月。我每次计算一个月的储蓄和预算。",
+    "ta": "எந்த மாதத்தைக் குறிப்பிடுகிறீர்கள்? உதாரணமாக, இந்த மாதம் அல்லது அடுத்த மாதம். "
+          "சேமிப்பையும் பட்ஜெட்டையும் ஒரு நேரத்தில் ஒரு மாதத்திற்குக் கணக்கிடுகிறேன்.",
+}
+
+
 def compile_read(proposal: IntentProposal, today: date) -> ResolvedReadRequest:
     """Compile structured values, never re-parse the original sentence."""
     route = CoachingRoute(proposal.route)
@@ -370,7 +429,6 @@ def compile_read(proposal: IntentProposal, today: date) -> ResolvedReadRequest:
         operation = read.operation
         start, end = _period(read.period, today)
         ranges = {"get_spending_summary", "search_transactions", "get_report_summary", "get_upcoming_reminders"}
-        months = {"get_budget_status", "get_category_budget_recommendation", "get_financial_overview", "predict_savings", "get_weekly_savings_plan"}
         category_tools = ranges - {"get_upcoming_reminders"} | {"get_budget_status", "get_category_budget_recommendation", "get_financial_overview", "get_period_comparison"}
         if read.category.decision in ("named", "suggested"):
             if operation not in category_tools:
@@ -399,7 +457,7 @@ def compile_read(proposal: IntentProposal, today: date) -> ResolvedReadRequest:
             if operation == "get_upcoming_reminders" and read.period.kind == "default":
                 start, end = today, today + timedelta(days=7)
             args.update(start_date=start.isoformat(), end_date=end.isoformat())
-        elif operation in months:
+        elif operation in _MONTH_READS:
             if (start, end) != _bounds(start):
                 raise ReadConstraintError("Budgets, budget recommendations and savings estimates are calculated for "
                                           "whole calendar months. Please ask about a specific month.")
@@ -447,6 +505,10 @@ def compile_read(proposal: IntentProposal, today: date) -> ResolvedReadRequest:
         if operation != "get_period_comparison" and (read.baseline is not None or read.metric != "spending"):
             raise ProposalRejected("read.baseline and read.metric must keep their defaults unless "
                                    "operation is get_period_comparison")
+        if read.profile_fields:
+            if operation != "get_financial_profile":
+                raise ProposalRejected("read.profile_fields applies to get_financial_profile only")
+            args["fields"] = list(dict.fromkeys(read.profile_fields))
     # Partial public ambiguity must not prevent a valid independent private read.
     if proposal.public and proposal.public.clarification_facts and read and not missing:
         clarification = None
@@ -519,7 +581,7 @@ public.subject_domain describes the public question only (never the user's own r
 public.verify_current: true when the user asks whether information (including a named guide or document) is still accurate, valid or up to date under current rules, even without asking to search; then time_scope=current. Summarising or explaining what a document says is not a current check.
 previous_document is the published document the latest answer came from (null when none). Set public.continues_document=true when the current message asks about that document's contents (its overview, summary, deliverables, requirements, sections or a term it uses), even without naming it and despite typos; then relation=follow_up and public.topic keeps the user's own subject. Set it false for a different subject. If you genuinely cannot tell whether the message is about previous_document, ask one focused clarification naming it.
 A message whose only request is to retry or repeat the previous request ('try again', 'again please', 'cuba lagi', '再试一次'), whether or not the previous answer succeeded: relation=retry, route=casual, read=null, public=null, no actions. Code repeats the previous request from context; never treat the retry words as a new topic. A retry that also changes something (a new month, category or topic) is a follow_up or new request, not a retry.
-Read limits: get_budget_status, get_category_budget_recommendation, get_financial_overview, predict_savings and get_weekly_savings_plan use whole calendar months only (default/this_month/last_month/next_month/month). get_cashflow_forecast is the current month only. get_savings_goals and get_financial_profile take no period (default). Income, merchant, amount and count filters use search_transactions. When the user asks for something outside these limits, set unsupported_reason instead of bending the operation.
+Read limits: get_budget_status, get_category_budget_recommendation, get_financial_overview, predict_savings and get_weekly_savings_plan use whole calendar months only (default/this_month/last_month/next_month/month); for these, when the current message names no period, an earlier single month still applies but an earlier longer range (such as a whole year) becomes period.kind=default. A longer range that the current message itself asks for (a whole year, the next six months) is outside these limits, and so are another person's records. get_cashflow_forecast is the current month only. get_savings_goals and get_financial_profile take no period (default). profile_fields lists only the profile details the user asked about ('who am i', 'what is my name' -> [name]; 'what is my allowance' -> [monthly_allowance]); leave it empty when the user asks for the whole profile or for planning. Use profile_fields only with get_financial_profile. Income, merchant, amount and count filters use search_transactions. When the user asks for something outside these limits, set unsupported_reason instead of bending the operation.
 When a named category phrase clearly means one of built_in_categories ('makan', 'lunch', 'eating out' -> Food; 'Grab', 'LRT', 'petrol' -> Transport), set category.built_in to that exact built-in name and keep category.name as the user's own phrase; otherwise built_in is null.
 Read the WHOLE current message before deciding anything. Weigh negation ('do not create a reminder'), questions versus commands, hypothetical amounts versus the user's saved records, dates, categories, constraints, follow-up references and multiple requests in one message.
 Use clarification for genuine missing information and unsupported_reason for unsupported constraints/actions. If the meaning is genuinely unclear, ask one focused clarification instead of guessing. This interpreter is read-only; it cannot authorize creating, deleting or changing data.
@@ -591,12 +653,146 @@ def _null_lists_as_empty(content: str) -> str:
     return json.dumps(_null_lists_to_defaults(IntentProposal, data), ensure_ascii=False)
 
 
+# Spending summaries and spending comparisons count expenses only, and a month
+# comparison already compares the months it lists. These read fields are never
+# sent to those tools, so a reading that fills them in only restates the
+# default: it is cleared instead of rejected. Never cleared here: "income", a
+# merchant, an amount or a limit (each changes the answer), and the expense
+# fields of a budget comparison (metric=budget), where they contradict the
+# metric and the model must resolve it.
+_PREVIOUS_MONTH_BASELINES = frozenset({"last_month", "previous_month"})
+
+
+def _drop_unused_read_filters(proposal: IntentProposal) -> IntentProposal:
+    read = proposal.read
+    if read is None:
+        return proposal
+    comparison = read.operation == "get_period_comparison"
+    counts_spending = read.operation == "get_spending_summary" or (
+        comparison and read.metric == "spending")
+    update = {}
+    if counts_spending and read.transaction_type == "expense":
+        update["transaction_type"] = None
+    if counts_spending and comparison and read.result_mode == "expense_total":
+        update["result_mode"] = ReadProposal.model_fields["result_mode"].default
+    if (comparison and read.compare_previous_period and read.period.kind == "months"
+            and len(set(read.period.months)) >= 2):
+        update["compare_previous_period"] = False
+    if read.operation == "predict_savings" and read.goal_name is not None:
+        update["goal_name"] = None  # the estimate is for the whole month: naming the goal changes nothing
+    if not update:
+        return proposal
+    return proposal.model_copy(update={"read": read.model_copy(update=update)})
+
+
+def _complete_current_month_comparison(proposal: IntentProposal, today: date) -> IntentProposal:
+    """This month plus an explicit "versus the previous month" becomes two months.
+
+    Only when every part of the reading agrees: the period is this month with no
+    other period field set ("default" counts only on a new request; a follow-up
+    must carry its own dates), it asks for the previous month (the flag or a
+    last/previous-month baseline), and no other baseline month was given. With
+    no baseline the tool compares consecutive months, so [previous, this] gives
+    the figures asked for. Anything else stays rejected and the model decides.
+    """
+    read = proposal.read
+    if read is None or read.operation != "get_period_comparison":
+        return proposal
+    period = read.period
+    current_month = period.kind == "this_month" or (
+        period.kind == "default" and proposal.relation == "new")
+    no_other_period = (period.month is None and period.start is None
+                       and period.end is None and not period.months)
+    baseline_ok = read.baseline is None or read.baseline in _PREVIOUS_MONTH_BASELINES
+    asks_previous = read.compare_previous_period or read.baseline in _PREVIOUS_MONTH_BASELINES
+    if not (current_month and no_other_period and baseline_ok and asks_previous):
+        return proposal
+    month = today.replace(day=1)
+    previous = (month - timedelta(days=1)).replace(day=1)
+    period = period.model_copy(update={
+        "kind": "months", "months": [previous.strftime("%Y-%m"), month.strftime("%Y-%m")]})
+    return proposal.model_copy(update={"read": read.model_copy(update={
+        "period": period, "compare_previous_period": False, "baseline": None})})
+
+
+def _longer_period(proposal: IntentProposal, today: date) -> tuple[str, str] | None:
+    """The dates of a month-only read that covers more than one month, else None."""
+    read = proposal.read
+    if read is None or read.operation not in _MONTH_READS or proposal.unsupported_reason:
+        return None
+    start, end = _period(read.period, today)
+    if start is None or (end - start).days <= 30:
+        return None
+    return start.isoformat(), end.isoformat()
+
+
+def _for_this_month(proposal: IntentProposal) -> IntentProposal:
+    return proposal.model_copy(update={"read": proposal.read.model_copy(update={"period": Period()})})
+
+
+def _predict_future_month(proposal: IntentProposal, today: date) -> IntentProposal:
+    """A month that has not started has no recorded spending: the useful answer is its prediction."""
+    read = proposal.read
+    if (read is None or read.operation != "get_spending_summary" or read.category.decision != "none"
+            or read.compare_previous_period or proposal.public is not None):
+        return proposal
+    start, end = _period(read.period, today)
+    if start is None or start <= today or (start, end) != _bounds(start):
+        return proposal
+    return proposal.model_copy(update={"read": read.model_copy(update={
+        "operation": "predict_savings", "result_mode": ReadProposal.model_fields["result_mode"].default})})
+
+
+def _period_source(question: str, earlier_questions: list[str], period: tuple[str, str],
+                   budget: CoachRequestBudget) -> str:
+    """Where a longer period comes from, judged by meaning in any language.
+
+    "message": the user asks for it now; "earlier": only left over from an
+    earlier question; "unclear": not sure, or the check failed.
+    """
+    prompt = (
+        "An earlier question in this chat was about the period below. The current message is about savings or a budget. "
+        "Decide whether the current message asks for that same period.\n"
+        '"message": the current message itself asks for it, by naming it or by pointing back to it on purpose '
+        "(this year, the whole year, that same year), in any language or mix of languages.\n"
+        '"earlier": the current message names or points to no period at all, so the period is only left over from '
+        "the earlier question. Naming another period, such as this month, also counts as earlier.\n"
+        '"unclear": it cannot be decided.\n'
+        'Return one JSON object: {"period_from": "message", "earlier" or "unclear"}.\nINPUT DATA:\n'
+        + json.dumps({"earlier_questions": earlier_questions[-3:], "current_message": question,
+                      "period": {"start": period[0], "end": period[1]}}, ensure_ascii=False))
+    schema = {"type": "object", "additionalProperties": False, "required": ["period_from"], "properties": {
+        "period_from": {"type": "string", "enum": ["message", "earlier", "unclear"]}}}
+    try:
+        reply = generate_structured_result(prompt, budget=budget, response_schema=schema, stage_name="period_check")
+        source = json.loads(reply.content).get("period_from")
+        return source if source in ("message", "earlier") else "unclear"
+    except Exception:
+        return "unclear"
+
+
+_SENTENCE_END = re.compile(r"[.!?][\"'”’)\]]*(?=\s|$)|[。！？]")
+
+
+def _keep_full_sentences(proposal: IntentProposal) -> IntentProposal:
+    """A text that filled its whole field was cut off: keep only its complete sentences."""
+    update = {}
+    for field in ("clarification", "unsupported_reason"):
+        text = getattr(proposal, field)
+        if text and len(text) >= _USER_TEXT_LIMIT:
+            ends = [match.end() for match in _SENTENCE_END.finditer(text)]
+            if ends:
+                update[field] = text[:ends[-1]]
+    return proposal.model_copy(update=update) if update else proposal
+
+
 def _normalise_proposal(proposal: IntentProposal) -> IntentProposal:
     """Make typed fields consistent with each other; never re-read the message.
 
     A public request to plan a stated amount is the allocation framework, even
     when the model left ``framework`` at none.
     """
+    proposal = _drop_unused_read_filters(_keep_full_sentences(proposal))
     # Only comparisons consume metric. An unused metric is harmless, but a
     # baseline on another operation still breaks the comparison-field contract.
     read = proposal.read
@@ -704,6 +900,19 @@ def _listed_role(proposal: IntentProposal, amount: str | None) -> str | None:
     roles = {item.role for item in proposal.amounts if _same_amount(item.amount, amount)}
     return roles.pop() if len(roles) == 1 else ("conflict" if roles else None)
 
+
+_REFUSAL_CHECK = (
+    "\nREPAIR: your previous reading refused this message with unsupported_reason. Check that refusal once. "
+    "Return a complete reading instead only when a registered read operation answers exactly what the message asks. "
+    "A missing target amount or a missing period is no reason to refuse; without a period use period.kind=default. "
+    "When the message itself names a longer period than the read allows (a whole year, the next six months), another "
+    "person, or something no operation provides, refuse again: never answer a shorter period, another person or a smaller question instead.")
+
+_REPEAT_CHECK = (
+    "\nREPAIR: your previous reading repeats the last answer exactly: the same operation, period and filters. "
+    "Look for what the current message changes. How much the user can save is predict_savings, never recorded "
+    "spending; keep the period the message points to, even a whole year, and leave unsupported_reason null: a longer "
+    "period is explained afterwards. If it truly asks for the same answer again, return the same reading.")
 
 # Extra guidance for a repair, keyed by the static rule text that was broken.
 _RULE_HINTS = {
@@ -890,18 +1099,38 @@ def _latest_assistant_turn(history: list[dict], current_message_id: str | None) 
     return None
 
 
+def reading_form() -> dict:
+    """The JSON form the interpreter fills in: every main key has to be written.
+
+    The model itself only demands ``route``, because proposals stored by older versions lack the other
+    keys. An AI that is held to that schema may stop after the first keys; such a reading is rejected
+    and the whole question is read a second time. Titles only repeat the names of the keys.
+    """
+    def plain(node):
+        if isinstance(node, dict):
+            return {key: plain(item) for key, item in node.items() if not (key == "title" and isinstance(item, str))}
+        return [plain(item) for item in node] if isinstance(node, list) else node
+    schema = plain(IntentProposal.model_json_schema())
+    schema["required"] = list(schema["properties"])
+    return schema
+
+
 def interpret_request(question: str, history: list[dict], *, today: date,
                       budget: CoachRequestBudget, generate=None, current_message_id: str | None = None,
                       built_in_categories: tuple[str, ...] = (),
-                      published_documents: tuple[str, ...] = ()) -> InterpretedRequest:
+                      published_documents: tuple[str, ...] = (),
+                      private_categories: tuple[str, ...] = ()) -> InterpretedRequest:
     """One primary/fallback phase, bounded to 30 seconds including validation.
 
     ``built_in_categories`` are the app's shared category names (app constants);
-    a user's custom category names never enter the interpreter input.
+    a user's custom category names never enter the interpreter input: the caller puts
+    a stand-in such as CATEGORY_A in their place and lists it in ``private_categories``.
     ``published_documents`` are cleaned titles of published knowledge-base
     documents (shared public content), so asking about one reads as a question.
     """
     prior = []
+    earlier_range: tuple[str | None, str | None] = (None, None)
+    last_answer = None  # the read the latest answer came from, if any
     for item in history[-6:]:
         # A failed turn produced no answer, and the current turn is the message
         # being interpreted; neither is conversation context.
@@ -912,6 +1141,8 @@ def interpret_request(question: str, history: list[dict], *, today: date,
         if item.get("role") == "user" and (current_message_id is not None or item.get("content") != question):
             prior.append({"role": "user", "content": str(item.get("content", ""))[:600]})
         payload = item.get("ui_payload")
+        if item.get("role") == "assistant":
+            last_answer = None
         if item.get("role") == "assistant" and isinstance(payload, dict):
             context = payload.get("intent_context")
             if isinstance(context, dict) and context.get("version") == 1:
@@ -921,6 +1152,10 @@ def interpret_request(question: str, history: list[dict], *, today: date,
                     # A later follow-up must not silently move an unchanged month.
                     anchor = date.fromisoformat(context.get("anchor_date") or today.isoformat())
                     previous_read = compile_read(accepted, anchor)
+                    if previous_read.tool_name and not previous_read.clarification:
+                        earlier_range = (previous_read.arguments.get("start_date"),
+                                         previous_read.arguments.get("end_date"))
+                        last_answer = (previous_read.tool_name, previous_read.arguments, accepted.goal)
                     entry = {"role": "accepted_context", "proposal": accepted.model_dump(),
                              "anchor_date": anchor.isoformat(), "resolved_arguments": previous_read.arguments}
                     # Whether that public answer was established, so a retry or
@@ -948,13 +1183,15 @@ def interpret_request(question: str, history: list[dict], *, today: date,
             prior.append({"role": "pending_question", "field": "category",
                           "suggestion_count": len(suggested)})
     previous_document = _previous_document(history, current_message_id)
-    schema = IntentProposal.model_json_schema()
+    schema = reading_form()
     built_in = tuple(dict.fromkeys(str(name) for name in built_in_categories if name))
     prompt = PROMPT + json.dumps(schema) + "\nINPUT DATA:\n" + json.dumps({
         "malaysia_date": today.isoformat(), "context": prior[-8:], "current_message": question,
         "built_in_categories": list(built_in),
         "published_documents": list(dict.fromkeys(published_documents))[:30],
         "previous_document": previous_document,
+        **({"private_categories": {name: "stands for the name of a spending category this user made up"
+                                   for name in private_categories}} if private_categories else {}),
     }, ensure_ascii=False)
 
     misplaced: list[IntentProposal] = []
@@ -973,12 +1210,82 @@ def interpret_request(question: str, history: list[dict], *, today: date,
         return InterpretedRequest(None, ResolvedReadRequest(CoachingRoute.CASUAL, None, {}),
                                   failure="read_constraint", failure_message=text)
 
+    sources: dict[tuple[str, str], str] = {}
+
+    def period_source(period: tuple[str, str]) -> str:
+        if period not in sources:
+            sources[period] = _period_source(
+                question, [item["content"] for item in prior if item["role"] == "user"], period, budget)
+        return sources[period]
+
+    def in_their_language(messages: dict[str, str], proposal: IntentProposal) -> str:
+        return messages.get((proposal.response_language or "en").split("-")[0], messages["en"])
+
+    def explained_limit(proposal: IntentProposal) -> IntentProposal:
+        return proposal.model_copy(update={"unsupported_reason": in_their_language(_ONE_MONTH_MESSAGES, proposal)})
+
+    def ask_which_month(proposal: IntentProposal) -> IntentProposal:
+        """Keep the request, but ask for its month before anything is read."""
+        return _for_this_month(proposal).model_copy(
+            update={"clarification": in_their_language(_WHICH_MONTH_MESSAGES, proposal)})
+
+    longer_period_asked = False
+
+    def settle_period(proposal: IntentProposal) -> IntentProposal:
+        """Never swap or drop a longer period in silence.
+
+        One left over from an earlier answer becomes this month; one the
+        message asks for is explained, with a question for the month. When it
+        is not certain, or the check fails or times out, the user is asked:
+        this month is never chosen in silence.
+        """
+        nonlocal longer_period_asked
+        read = proposal.read
+        if read is None or proposal.unsupported_reason or proposal.clarification:
+            return proposal
+        after_long = bool(earlier_range[0]) and (
+            date.fromisoformat(earlier_range[1]) - date.fromisoformat(earlier_range[0])).days > 30
+        # Here a year is the time to reach an amount, not the months to read.
+        plans_amount = proposal.public is not None or any(
+            item.role in ("budget", "target", "contribution") for item in proposal.amounts)
+        period = _longer_period(proposal, today)
+        if period is None:
+            if (longer_period_asked and not plans_amount and read.operation in _MONTH_READS
+                    and read.period.kind in ("default", "this_month")):
+                # The corrected reading may use another read for the longer
+                # period, but may not turn that period into this month.
+                return explained_limit(proposal)
+            # The reading names no period: check that a year asked for again was not lost.
+            if (after_long and not plans_amount and proposal.relation == "follow_up" and read.period.kind == "default"
+                    and read.operation in _MONTH_READS | {"get_savings_goals"}):
+                source = period_source(earlier_range)
+                if source == "message":
+                    return explained_limit(proposal)
+                if source == "unclear" and read.operation in _MONTH_READS:
+                    return ask_which_month(proposal)  # saved goals have no month to ask for
+            return proposal
+        if plans_amount:
+            return _for_this_month(proposal) if period == earlier_range else proposal
+        source = period_source(period) if after_long else "message"
+        if source == "earlier":
+            return _for_this_month(proposal)
+        if source == "unclear":
+            compile_read(_for_this_month(proposal), today)  # every other field must still be right
+            return ask_which_month(proposal)
+        if read.operation == "get_financial_overview" and period != earlier_range:
+            longer_period_asked = True
+            return proposal  # another read can cover a longer overview; the interpreter picks it
+        compile_read(_for_this_month(proposal), today)  # every other field must still be right
+        return explained_limit(proposal)
+
     def validate(content):
-        proposal = _normalise_proposal(IntentProposal.model_validate_json(_null_lists_as_empty(content)))
+        proposal = _complete_current_month_comparison(_normalise_proposal(
+            IntentProposal.model_validate_json(_null_lists_as_empty(content))), today)
         category = proposal.read.category if proposal.read else None
         if category is not None and category.built_in is not None and category.built_in not in built_in:
             raise ProposalRejected("category.built_in must be one of built_in_categories or null")
         try:
+            proposal = settle_period(_predict_future_month(proposal, today))
             resolved = compile_read(proposal, today)
         except MisplacedAmountError:
             misplaced.append(proposal)
@@ -1104,10 +1411,38 @@ def interpret_request(question: str, history: list[dict], *, today: date,
             return clarify(unmet, proposal)
         proposal, resolved = repaired, repaired_resolved
         logger.info(json.dumps({"event": "coach_intent", "outcome": "mixed_parts_repaired"}))
+    explained = _ONE_MONTH_MESSAGES.values()
+    second_look = None
+    if proposal.public is None and not proposal.actions and proposal.unsupported_reason not in explained:
+        if proposal.unsupported_reason:
+            # Nothing else checks a refusal, and a supported request is sometimes
+            # called unsupported, even beside the right read: read it once more
+            # before telling the user no.
+            second_look = _REFUSAL_CHECK
+        elif (last_answer is not None and not resolved.clarification and proposal.relation != "retry"
+                and last_answer == (resolved.tool_name, resolved.arguments, proposal.goal)):
+            # The same answer twice in a row usually means that a change was missed.
+            second_look = _REPEAT_CHECK
+    if second_look:
+        listed = tuple((item.amount, item.role) for item in proposal.amounts if item.role != "context")
+        try:
+            second, second_resolved = (generate or generate_validated_interpretation)(
+                prompt.replace("\nINPUT DATA:\n", second_look + "\nINPUT DATA:\n", 1),
+                response_schema=schema, validate=validate, budget=budget)
+        except Exception:
+            second = None  # the first answer stands
+        corrected = (second is not None and second.read is not None
+                     and (not second.unsupported_reason or second.unsupported_reason in explained)
+                     and replace(required, listed=required.listed or listed).unmet(second, final=True) is None)
+        logger.info(json.dumps({"event": "coach_intent", "corrected": corrected, "outcome":
+                                "refusal_checked" if second_look is _REFUSAL_CHECK else "repeat_checked"}))
+        if corrected:
+            proposal, resolved = second, second_resolved
     if proposal.relation == "retry":
         return _retry_request(proposal, history, today=today, budget=budget, generate=generate,
                               current_message_id=current_message_id, built_in_categories=built_in_categories,
-                              published_documents=published_documents, question=question)
+                              published_documents=published_documents, private_categories=private_categories,
+                              question=question)
     logger.info(json.dumps({"event": "coach_intent", "outcome": "validated", "route": proposal.route,
                             "operation": resolved.tool_name, "relation": proposal.relation}))
     context = {"version": 1, "anchor_date": today.isoformat(), "proposal": proposal.model_dump()}
@@ -1121,7 +1456,8 @@ def interpret_request(question: str, history: list[dict], *, today: date,
 
 def _retry_request(retry: IntentProposal, history: list[dict], *, today: date, budget: CoachRequestBudget,
                    generate, current_message_id: str | None, built_in_categories: tuple[str, ...],
-                   published_documents: tuple[str, ...], question: str) -> InterpretedRequest:
+                   published_documents: tuple[str, ...], question: str,
+                   private_categories: tuple[str, ...] = ()) -> InterpretedRequest:
     """Repeat the latest user request, including one whose turn failed.
 
     Its saved, validated interpretation is replayed when the turn stored one;
@@ -1145,7 +1481,7 @@ def _retry_request(retry: IntentProposal, history: list[dict], *, today: date, b
     else:
         again = interpret_request(original, earlier, today=today, budget=budget, generate=generate,
                                   built_in_categories=built_in_categories,
-                                  published_documents=published_documents)
+                                  published_documents=published_documents, private_categories=private_categories)
         if again.proposal is None:
             # An outage or a static reply stays exactly what the interpreter returned.
             return again

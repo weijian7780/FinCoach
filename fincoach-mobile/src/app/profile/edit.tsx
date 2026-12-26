@@ -21,7 +21,7 @@ import {
 import { useAuth } from '@/lib/auth-context';
 import { fetchCategories, fetchTrackedCategoryIds, setTrackedCategories } from '@/lib/finance';
 import { uploadAvatar } from '@/lib/profile';
-import { parseMoney } from '@/lib/savings-domain';
+import { parseAllowance } from '@/lib/savings-domain';
 import type { Category } from '@/lib/types';
 
 type ImagePickerModule = typeof import('expo-image-picker');
@@ -173,9 +173,11 @@ export default function EditProfileScreen() {
     setError(null);
     setSaving(true);
     try {
+      const allowance = parseAllowance(income);
+      if (allowance === undefined) throw new Error('Enter a valid amount greater than RM 0.');
       const profileResult = await updateProfile({
         full_name: fullName.trim(),
-        monthly_allowance: income ? Number(income) : null,
+        monthly_allowance: allowance,
         university: university.trim() || DEFAULT_UNIVERSITY,
         year_of_study: yearOfStudy,
         income_source: incomeSource,
@@ -202,7 +204,7 @@ export default function EditProfileScreen() {
 
   async function recordMonthlyIncome() {
     if (!userId || saving || !preferencesReady || recordInProgress.current) return;
-    const amount = parseMoney(income);
+    const amount = parseAllowance(income);
     if (amount == null || amount <= 0) return;
     recordInProgress.current = true;
     try {
@@ -223,7 +225,7 @@ export default function EditProfileScreen() {
   }
 
   const topPad = insets.top + 8;
-  const monthlyAmount = parseMoney(income);
+  const monthlyAmount = parseAllowance(income);
   const canRecordIncome = preferencesReady && !saving && !uploadingAvatar && monthlyAmount != null && monthlyAmount > 0;
   const displayName = fullName.trim() || 'Student';
 

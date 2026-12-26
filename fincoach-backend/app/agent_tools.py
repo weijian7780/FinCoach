@@ -7,8 +7,10 @@ from calendar import monthrange
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, ROUND_DOWN, ROUND_UP
 import re
+from time import monotonic
 from typing import Any, Callable, Literal
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 from zoneinfo import ZoneInfo
 
 from pydantic import (
@@ -286,7 +288,16 @@ AGENT_TOOL_DEFINITIONS = [
     _function(
         "get_financial_profile",
         "Read only the coaching-safe financial profile fields for the authenticated user.",
-        {},
+        {
+            "fields": {
+                "type": "array",
+                "items": {"type": "string", "enum": [
+                    "name", "income_source", "monthly_allowance", "financial_status",
+                    "coaching_style", "year_of_study",
+                ]},
+                "description": "Only the profile details the user asked about, e.g. ['name'] for 'who am I'. Omit for the whole profile.",
+            },
+        },
     ),
     _function(
         "get_cashflow_forecast",
@@ -360,6 +371,11 @@ class _Args(BaseModel):
         if not isinstance(value, dict):
             return value
         return {key: item for key, item in value.items() if item is not None}
+
+
+class _ProfileArgs(_Args):
+    fields: list[Literal["name", "income_source", "monthly_allowance", "financial_status",
+                         "coaching_style", "year_of_study"]] = Field(default_factory=list, max_length=6)
 
 
 class _SpendingArgs(_Args):
@@ -579,6 +595,11 @@ def _normalise_row(data: Any) -> dict:
     return {}
 
 
+# The categories without an owner, by database connection. They hold nothing of any user.
+_SHARED_CATEGORIES: WeakKeyDictionary[Any, tuple[float, list[dict]]] = WeakKeyDictionary()
+_SHARED_CATEGORIES_SECONDS = 600.0
+
+
 class AgentToolExecutor:
     """Execute only registered tools and always inject the verified owner."""
 
@@ -591,8 +612,12 @@ class AgentToolExecutor:
         now: Callable[[], datetime] | None = None,
         request_text: str | None = None,
         permitted_write_tools: tuple[str, ...] | None = None,
+        reads: dict[tuple, Any] | None = None,
     ):
         self.admin_client = admin_client
+        # What this message has read so far. A question, its background and the category names
+        # often need the same rows; executors that share this ask the database once.
+        self._reads: dict[tuple, Any] = {} if reads is None else reads
         self.user_id = user_id
         self.session_id = session_id
         # The write-preparation tools the validated decision allows this turn.
@@ -629,6 +654,12 @@ class AgentToolExecutor:
             raise RuntimeError("A FinCoach data tool is temporarily unavailable.")
         return getattr(response, "data", None)
 
+    def _once(self, key: tuple, read: Callable[[], Any]) -> Any:
+        """The rows under this key, read from the database at most once per message."""
+        if key not in self._reads:
+            self._reads[key] = read()
+        return self._reads[key]
+
     def execute_read(self, request) -> dict:
         """Consume a server-compiled read without interpreting the sentence again.
 
@@ -644,7 +675,7 @@ class AgentToolExecutor:
                 or request.clarification or request.tool_name not in get_args(Operation)):
             return {"status": "not_allowed", "message": "Please clarify the requested read."}
         scoped = AgentToolExecutor(self.admin_client, user_id=self.user_id,
-                                   session_id=self.session_id, now=self.now)
+                                   session_id=self.session_id, now=self.now, reads=self._reads)
         category = request.arguments.get("category_name")
         if not category:
             return scoped.execute(request.tool_name, request.arguments)
@@ -775,13 +806,14 @@ class AgentToolExecutor:
             raise
 
     def _available_category_names(self) -> list[str]:
+        return self._once(("category names",), self._read_category_names)[0]
+
+    def _read_category_names(self) -> tuple[list[str], list[str]]:
+        """(every name this user can use, the shared ones among them)."""
         # Two explicit scopes avoid exposing another owner's custom categories
-        # through the service-role connection. Cached for the life of one request.
-        cached = getattr(self, "_category_names_cache", None)
-        if cached is not None:
-            return cached
+        # through the service-role connection.
         own = self._execute(self.admin_client.table("categories").select("id,name").eq("user_id", self.user_id)) or []
-        shared = self._execute(self.admin_client.table("categories").select("id,name").is_("user_id", "null")) or []
+        shared = self._shared_category_rows()
         # Dedup by category ID: a shared row can surface through both scopes, but
         # two genuinely distinct categories that share a name MUST both survive so
         # the resolver flags the ambiguity instead of silently picking one. When a
@@ -798,11 +830,17 @@ class AgentToolExecutor:
                 continue
             seen.add(key)
             names.append(str(name))
-        self._shared_category_names_cache = list(dict.fromkeys(
-            str(row["name"]) for row in shared if row.get("name")
-        ))
-        self._category_names_cache = names
-        return self._category_names_cache
+        return names, list(dict.fromkeys(str(row["name"]) for row in shared if row.get("name")))
+
+    def _shared_category_rows(self) -> list[dict]:
+        """The app's own categories: the same few rows for everybody, so they are not read for every message."""
+        now = monotonic()
+        expires, rows = _SHARED_CATEGORIES.get(self.admin_client, (0.0, []))
+        if now >= expires:
+            rows = self._execute(self.admin_client.table("categories").select("id,name").is_("user_id", "null")) or []
+            if rows:
+                _SHARED_CATEGORIES[self.admin_client] = (now + _SHARED_CATEGORIES_SECONDS, rows)
+        return rows
 
     def built_in_category_names(self) -> list[str]:
         """The app's shared category names (no owner): constants, not user data.
@@ -810,7 +848,15 @@ class AgentToolExecutor:
         Read through the same two scoped queries as the full catalog.
         """
         self._available_category_names()
-        return list(getattr(self, "_shared_category_names_cache", []))
+        return list(self._reads[("category names",)][1])
+
+    def own_category_names(self) -> list[str]:
+        """The names this user made up: private, never sent to an AI service."""
+        shared = {name.casefold() for name in self.built_in_category_names()}
+        return [name for name in self._available_category_names() if name.casefold() not in shared]
+
+    def today(self) -> date:
+        return self._malaysia_now().date()
 
     def _interpret_category(self, resolution: Any) -> str | None:
         """Bounded AI fallback for an unfamiliar category phrase.
@@ -840,16 +886,34 @@ class AgentToolExecutor:
         return sorted(matches)[0] if matches else None
 
     def _profile(self) -> dict:
-        data = self._execute(
+        return dict(self._once(("profile",), lambda: _normalise_row(self._execute(
             self.admin_client.table("profiles")
             .select(
-                "monthly_allowance,income_source,financial_status,coaching_style,"
+                "full_name,monthly_allowance,income_source,financial_status,coaching_style,"
                 "year_of_study,spending_records_consent"
             )
             .eq("id", self.user_id)
             .maybe_single()
-        )
-        return _normalise_row(data)
+        ))))
+
+    def _cash_flow(self, start: date, end: date) -> dict:
+        """What came in against what went out in one period of whole months, from the rows its spending
+        was read from. Recorded income counts first. Only a single month without any is estimated with
+        the monthly allowance of the profile: the two are never added up, and an income that is not
+        known is never zero. Empty for a part of a month: money that comes once a month says nothing there."""
+        if start.day != 1 or (end + timedelta(days=1)).day != 1 or self._require_spending_consent():
+            return {}
+        moved = {"income": Decimal("0"), "expense": Decimal("0")}
+        for row in self._transaction_rows(start, end):
+            kind = (row.get("category") or {}).get("type")
+            if kind in moved:
+                moved[kind] += Decimal(str(row.get("amount") or 0))
+        income, basis = moved["income"], "recorded_income"
+        if income <= 0 and end < _month_bounds(start)[1]:
+            income, basis = Decimal(str(self._profile().get("monthly_allowance") or 0)), "monthly_allowance"
+        if income <= 0:
+            return {"income_basis": None}
+        return {"income_basis": basis, "income": _money(income), "cash_flow": _money(income - moved["expense"])}
 
     def _require_spending_consent(self) -> dict | None:
         if self._profile().get("spending_records_consent") != "granted":
@@ -869,6 +933,17 @@ class AgentToolExecutor:
         end: date | None,
         category_name: str | None = None,
     ) -> list[dict]:
+        rows = self._once(("transactions", start, end), lambda: self._read_transactions(start, end))
+        if category_name:
+            match = category_name.casefold()
+            return [
+                row
+                for row in rows
+                if str((row.get("category") or {}).get("name") or "").casefold() == match
+            ]
+        return list(rows)
+
+    def _read_transactions(self, start: date | None, end: date | None) -> list[dict]:
         # Read every page before aggregating/filtering. A display/search limit
         # must never silently become a financial-total limit. The ID tie-breaker
         # keeps equal-date transactions in a stable order between pages.
@@ -878,7 +953,7 @@ class AgentToolExecutor:
         while True:
             query = (
                 self.admin_client.table("transactions")
-                .select("id,category_id,amount,source,description,transaction_date,category:categories(name,type)")
+                .select("id,category_id,amount,source,description,transaction_date,category:categories(name,type,user_id)")
                 .eq("user_id", self.user_id)
             )
             if start is not None:
@@ -896,13 +971,6 @@ class AgentToolExecutor:
             if len(page) < page_size:
                 break
             offset += page_size
-        if category_name:
-            match = category_name.casefold()
-            rows = [
-                row
-                for row in rows
-                if str((row.get("category") or {}).get("name") or "").casefold() == match
-            ]
         return rows
 
     def _search_transactions(self, raw: dict) -> dict:
@@ -975,17 +1043,22 @@ class AgentToolExecutor:
         }
 
     def _financial_profile(self, raw: dict) -> dict:
-        _Args.model_validate(raw)
+        args = _ProfileArgs.model_validate(raw)
         profile = self._profile()
         allowance = profile.get("monthly_allowance")
-        return {
-            "status": "ok",
+        details = {
+            "name": (profile.get("full_name") or "").strip() or None,
             "monthly_allowance": _money(allowance) if allowance is not None else None,
             "income_source": profile.get("income_source"),
             "financial_status": profile.get("financial_status"),
             "coaching_style": profile.get("coaching_style"),
             "year_of_study": profile.get("year_of_study"),
         }
+        if args.fields:
+            # Answer only what was asked: "who am I" gets the name, not the money.
+            details = {key: details[key] for key in dict.fromkeys(args.fields)}
+            return {"status": "ok", "requested_fields": list(details), **details}
+        return {"status": "ok", **details}
 
     def _cashflow_forecast(self, raw: dict) -> dict:
         _Args.model_validate(raw)
@@ -1004,16 +1077,24 @@ class AgentToolExecutor:
             (Decimal(str(row.get("amount") or 0)) for row in rows if (row.get("category") or {}).get("type") == "expense"),
             Decimal("0"),
         )
-        profile = self._profile()
+        allowance = self._profile().get("monthly_allowance")
         if recorded_income > 0:
             income = recorded_income
             income_basis = "recorded_income"
-        else:
-            income = Decimal(str(profile.get("monthly_allowance") or 0))
+        elif allowance is not None:
+            income = Decimal(str(allowance))
             income_basis = "monthly_allowance"
-        reminders = self._upcoming_reminders(
-            {"start_date": today.isoformat(), "end_date": month_end.isoformat()}
-        ).get("reminders", [])
+        else:
+            # A missing income is not zero: without it nothing can be said about what is available.
+            return {
+                "status": "needs_data", "missing_fields": ["income"],
+                "message": (
+                    "I found no recorded income or monthly allowance to use. "
+                    "Add your monthly allowance in Financial Profile or record your income "
+                    "so I can estimate what is available by month-end."
+                ),
+            }
+        reminders = self._reminder_rows(today, month_end)
         scheduled = sum(
             (Decimal(str(row.get("amount") or 0)) for row in reminders),
             Decimal("0"),
@@ -1102,10 +1183,7 @@ class AgentToolExecutor:
             # rounded daily rate can change the final saving by several sen.
             projected_month_spending = (daily_spending_rate * days_in_month).quantize(Decimal("0.01"))
         else:
-            monthly = _normalise_row(self._execute(
-                self.admin_client.table("monthly_budgets").select("limit_amount")
-                .eq("user_id", self.user_id).eq("month", month_start.isoformat()).maybe_single()
-            ))
+            monthly = self._monthly_budget_row(month_start)
             if monthly.get("limit_amount") is None:
                 return {
                     "status": "needs_data", "missing_fields": ["spending"],
@@ -1123,13 +1201,7 @@ class AgentToolExecutor:
         # surplus is what can be allocated to goals; do not subtract it twice.
         goal_details: list[dict] = []
         if args.include_goals:
-            goals = self._execute(
-                self.admin_client.table("savings_goals")
-                .select("name,target_amount,current_amount,deadline")
-                .eq("user_id", self.user_id)
-                .order("created_at", desc=False)
-            ) or []
-            for goal in goals:
+            for goal in self._goal_rows():
                 target = Decimal(str(goal.get("target_amount") or 0))
                 current = Decimal(str(goal.get("current_amount") or 0))
                 remaining_to_goal = max(Decimal("0"), target - current)
@@ -1203,9 +1275,11 @@ class AgentToolExecutor:
         forecast = self._predict_savings({"month": month_start.isoformat(), "include_goals": False})
         if forecast.get("status") not in {"ok", "needs_data"}:
             return forecast
-        goals = self._savings_goals({})["goals"]
+        goals = self._goal_rows()
         plan_start = max(today, month_start - timedelta(days=1))
-        daily_surplus = (Decimal(forecast["projected_saveable"][2:]) / (next_month - month_start).days
+        # The forecast shows money as "RM1,071.43"; drop the comma before calculating.
+        daily_surplus = (Decimal(forecast["projected_saveable"][2:].replace(",", ""))
+                         / (next_month - month_start).days
                          if forecast["status"] == "ok" else None)
         weekly = ((daily_surplus * 7).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
                   if daily_surplus is not None else None)
@@ -1310,6 +1384,196 @@ class AgentToolExecutor:
             }
         return result
 
+    # ---- Background of a "why" answer ----
+
+    def explanation_background(self, name: str, result: dict) -> dict:
+        """More verified figures around one record, so a "why" answer can give the reason.
+
+        A record filtered to Food does not show the other categories, and two monthly
+        totals do not show what went up. This adds the same period and the one it is
+        measured against, by category, with limits. Same owner, same consent and the
+        same readers as every tool; it is never offered to the AI as a tool.
+        """
+        today = self._malaysia_now().date()
+        if name == "get_savings_goals":
+            return self._goals_background(result.get("goals") or [], today)
+        periods = self._explained_periods(name, result)
+        if not periods or self._require_spending_consent():
+            return {}
+        pictures = [self._period_picture(start, end, today, limits=not number) for number, (start, end) in enumerate(periods)]
+        background: dict[str, Any] = {
+            "status": "ok", "focus": result.get("category_filter") or result.get("category_name"), "periods": pictures}
+        if len(pictures) == 2:
+            background.update(self._changes(*pictures))
+        return background
+
+    def period_cash_flow(self, name: str, result: dict) -> dict:
+        """The same income and cash flow for a plain lookup, which is answered from its own record."""
+        periods = [] if name == "get_savings_goals" else self._explained_periods(name, result)
+        flow = self._cash_flow(*periods[0]) if periods else {}
+        return {"status": "ok", "period": {"start": periods[0][0].isoformat(), "end": periods[0][1].isoformat()}, **flow} if flow else {}
+
+    def _explained_periods(self, name: str, result: dict) -> list[tuple[date, date]]:
+        """The period a record is about, then the period it is measured against."""
+        def month(value: str) -> tuple[date, date]:
+            start, following = _month_bounds(date.fromisoformat(f"{value[:7]}-01"))
+            return start, following - timedelta(days=1)
+
+        if name == "get_period_comparison":
+            if result.get("metric") != "spending":
+                return []
+            months = [item["month"] for item in result.get("periods") or []]
+            newest = months.pop() if months else None
+            baseline = result.get("baseline")
+            before = baseline if baseline and baseline not in ("consecutive", newest) else months[-1] if months else None
+            return [month(value) for value in (newest, before) if value]
+        spending = result.get("spending") if name in ("get_financial_overview", "get_report_summary") else result
+        period = (spending or {}).get("period") or {}
+        if name == "get_budget_status":
+            start, end = month(result["month"])
+        elif period.get("start") and period.get("end"):
+            start, end = date.fromisoformat(period["start"]), date.fromisoformat(period["end"])
+        else:
+            return []
+        days = (end - start).days + 1
+        if (start, end) == month(start.isoformat()):
+            return [(start, end), month(_previous_month(start).isoformat())]
+        # Another range is measured against the same number of days before it; a very
+        # long one stands alone.
+        return [(start, end)] + ([(start - timedelta(days=days), start - timedelta(days=1))] if days <= 92 else [])
+
+    def _period_picture(self, start: date, end: date, today: date, *, limits: bool) -> dict:
+        """One period by category: amount, share, payments and, for a month, the limits."""
+        spent: dict[str, dict[str, Any]] = {}
+        total, count = Decimal("0"), 0
+        for row in self._transaction_rows(start, end):
+            category = row.get("category") or {}
+            if category.get("type") != "expense":
+                continue
+            amount = Decimal(str(row.get("amount") or 0))
+            name = str(category.get("name") or "Uncategorised")
+            item = spent.setdefault(name, {"amount": Decimal("0"), "count": 0, "largest": Decimal("0"), "limit": None,
+                                           # Without an owner it is one of the app's own category names.
+                                           "built_in": "user_id" in category and category["user_id"] is None})
+            item["amount"] += amount
+            item["count"] += 1
+            item["largest"] = max(item["largest"], amount)
+            total, count = total + amount, count + 1
+        _, following = _month_bounds(start)
+        whole_month = start.day == 1 and end == following - timedelta(days=1)
+        picture: dict[str, Any] = {
+            "period": {"start": start.isoformat(), "end": end.isoformat()},
+            "month": _month_key(start) if whole_month else None,
+            "in_progress": start <= today <= end, "recorded_through": min(end, today).isoformat(),
+            "expense_total": _money(total), "expense_count": count,
+        }
+        if limits:  # the period the question is about
+            picture.update(self._cash_flow(start, end))
+        if whole_month and limits:
+            limit = self._month_budget_limit(start)
+            picture["budget_state"] = "not_set" if limit is None else "available"
+            if limit is not None:
+                picture.update(monthly_limit=_money(limit), remaining=_money(limit - total))
+            for row in self._category_limit_rows(start):
+                name = str((row.get("category") or {}).get("name") or "")
+                if name in spent:
+                    spent[name]["limit"] = Decimal(str(row.get("amount") or 0))
+        picture["categories"] = [
+            {"name": name, "built_in": item["built_in"], "amount": _money(item["amount"]), "count": item["count"],
+             "share": f"{int(item['amount'] * 100 / total)}%" if total else None, "largest_payment": _money(item["largest"]),
+             **({"limit": _money(item["limit"]), "remaining": _money(item["limit"] - item["amount"])}
+                if item["limit"] is not None else {})}
+            for name, item in sorted(spent.items(), key=lambda pair: (-pair[1]["amount"], pair[0]))
+        ]
+        return picture
+
+    def _category_limit_rows(self, month_start: date) -> list[dict]:
+        return list(self._once(("category limits", month_start), lambda: self._execute(
+            self.admin_client.table("budgets")
+            .select("amount,category:categories(name)")
+            .eq("user_id", self.user_id)
+            .eq("month", month_start.isoformat())
+        ) or []))
+
+    def _monthly_budget_row(self, month_start: date) -> dict:
+        return dict(self._once(("monthly budget", month_start), lambda: _normalise_row(self._execute(
+            self.admin_client.table("monthly_budgets")
+            .select("limit_amount")
+            .eq("user_id", self.user_id)
+            .eq("month", month_start.isoformat())
+            .maybe_single()
+        ))))
+
+    @staticmethod
+    def _changes(now: dict, before: dict) -> dict:
+        """How spending moved between two periods, largest first. While a period is still
+        running only an increase is certain: a lower amount may just not be spent yet."""
+        def value(item: dict, key: str) -> Decimal:
+            return Decimal(str(item.get(key) or "RM0").replace("RM", "").replace(",", ""))
+
+        def moved(difference: Decimal) -> dict | None:
+            if difference == 0 or (difference < 0 and now["in_progress"]):
+                return None
+            return {"amount": _money(abs(difference)), "direction": "more" if difference > 0 else "less"}
+
+        if not before["expense_count"]:
+            return {"change": None, "changes": []}
+        earlier = {item["name"]: item for item in before["categories"]}
+        names = {item["name"]: item for item in [*before["categories"], *now["categories"]]}
+        current = {item["name"]: item for item in now["categories"]}
+        found = [(value(current.get(name, {}), "amount") - value(earlier.get(name, {}), "amount"), item)
+                 for name, item in names.items()]
+        return {
+            "change": moved(value(now, "expense_total") - value(before, "expense_total")),
+            "changes": [{"name": item["name"], "built_in": item["built_in"], "change": moved(difference)}
+                        for difference, item in sorted(found, key=lambda pair: (-abs(pair[0]), pair[1]["name"])) if moved(difference)],
+        }
+
+    def _goals_background(self, goals: list[dict], today: date) -> dict:
+        """What each goal still needs, and what this month leaves to put aside."""
+        def value(written: Any) -> Decimal:
+            return Decimal(str(written or "RM0").replace("RM", "").replace(",", ""))
+
+        progress = []
+        for goal in goals:
+            target, to_go = value(goal.get("target_amount")), value(goal.get("remaining_to_goal"))
+            item: dict[str, Any] = {"name": goal.get("name"), "deadline": goal.get("deadline"),
+                                    "share": f"{int((target - to_go) * 100 / target)}%" if target else None}
+            deadline = date.fromisoformat(goal["deadline"][:10]) if goal.get("deadline") else None
+            if deadline and deadline > today and to_go > 0:
+                months = max(1, (deadline.year - today.year) * 12 + deadline.month - today.month)
+                item.update(months_left=months,
+                            needed_per_month=_money((to_go / months).quantize(Decimal("0.01"), rounding=ROUND_UP)))
+            progress.append(item)
+        background: dict[str, Any] = {"status": "ok", "goals": progress}
+        month = self._predict_savings({"include_goals": False}) if goals else {}
+        if month.get("status") == "ok" and month.get("expense_count"):
+            background["this_month"] = {
+                "month": month["month"][:7], "income": month["income"], "income_basis": month["income_basis"],
+                **{key: month[key] for key in ("balance_so_far", "overspent_so_far", "recorded_expenses")
+                   if month.get(key) and month.get("balance_so_far")},
+                "categories": self._spent_by_category(month["basis_period"])}
+            if value(month.get("balance_so_far")) > 0:
+                background["this_month"]["bills_due"] = self._bills_still_due(today)
+        return background
+
+    def _spent_by_category(self, period: dict) -> list[dict]:
+        """The categories of a period that was read already, largest first."""
+        spent: dict[str, dict[str, Any]] = {}
+        for row in self._transaction_rows(date.fromisoformat(period["start"]), date.fromisoformat(period["end"])):
+            category = row.get("category") or {}
+            if category.get("type") == "expense":
+                item = spent.setdefault(str(category.get("name") or "Uncategorised"), {"amount": Decimal("0"), "built_in": "user_id" in category and category["user_id"] is None})
+                item["amount"] += Decimal(str(row.get("amount") or 0))
+        return [{"name": name, "built_in": item["built_in"], "amount": _money(item["amount"])}
+                for name, item in sorted(spent.items(), key=lambda pair: (-pair[1]["amount"], pair[0]))]
+
+    def _bills_still_due(self, today: date) -> str | None:
+        """What the user's own reminders say is still to be paid this month, or None."""
+        _, following = _month_bounds(today)
+        due = sum((Decimal(str(row.get("amount") or 0)) for row in self._reminder_rows(today, following - timedelta(days=1))), Decimal("0"))
+        return _money(due) if due > 0 else None
+
     def _month_spending_total(
         self, month_start: date, category_name: str | None
     ) -> tuple[Decimal, int]:
@@ -1333,27 +1597,14 @@ class AgentToolExecutor:
         """
         if category_name:
             key = " ".join(category_name.split()).casefold()
-            rows = self._execute(
-                self.admin_client.table("budgets")
-                .select("amount,category:categories(name)")
-                .eq("user_id", self.user_id)
-                .eq("month", month_start.isoformat())
-            ) or []
+            rows = self._category_limit_rows(month_start)
             amounts = [
                 Decimal(str(row.get("amount") or 0))
                 for row in rows
                 if " ".join(str((row.get("category") or {}).get("name") or "").split()).casefold() == key
             ]
             return sum(amounts, Decimal("0")) if amounts else None
-        monthly = _normalise_row(
-            self._execute(
-                self.admin_client.table("monthly_budgets")
-                .select("limit_amount")
-                .eq("user_id", self.user_id)
-                .eq("month", month_start.isoformat())
-                .maybe_single()
-            )
-        )
+        monthly = self._monthly_budget_row(month_start)
         if not monthly:
             return None
         return Decimal(str(monthly.get("limit_amount") or 0))
@@ -1557,15 +1808,7 @@ class AgentToolExecutor:
                 "candidate": None,
             }
 
-        monthly = _normalise_row(
-            self._execute(
-                self.admin_client.table("monthly_budgets")
-                .select("limit_amount")
-                .eq("user_id", self.user_id)
-                .eq("month", month_start.isoformat())
-                .maybe_single()
-            )
-        )
+        monthly = self._monthly_budget_row(month_start)
         monthly_limit = (
             Decimal(str(monthly["limit_amount"]))
             if monthly.get("limit_amount") is not None
@@ -1768,21 +2011,8 @@ class AgentToolExecutor:
         month_start, next_month = _month_bounds(
             args.month or self._malaysia_now().date()
         )
-        monthly = _normalise_row(
-            self._execute(
-                self.admin_client.table("monthly_budgets")
-                .select("limit_amount")
-                .eq("user_id", self.user_id)
-                .eq("month", month_start.isoformat())
-                .maybe_single()
-            )
-        )
-        category_limits = self._execute(
-            self.admin_client.table("budgets")
-            .select("amount,category:categories(name)")
-            .eq("user_id", self.user_id)
-            .eq("month", month_start.isoformat())
-        ) or []
+        monthly = self._monthly_budget_row(month_start)
+        category_limits = self._category_limit_rows(month_start)
         blocked = self._require_spending_consent()
         spent: Decimal | None = None
         rows: list[dict] = []
@@ -1901,18 +2131,28 @@ class AgentToolExecutor:
                 }
         return result
 
-    def _savings_goals(self, raw: dict) -> dict:
-        args = _GoalArgs.model_validate(raw)
-        rows = self._execute(
+    def _goal_rows(self) -> list[dict]:
+        return list(self._once(("goals",), lambda: self._execute(
             self.admin_client.table("savings_goals")
             .select("id,name,target_amount,current_amount,deadline")
             .eq("user_id", self.user_id)
             .order("created_at", desc=False)
-        ) or []
+        ) or []))
+
+    def _savings_goals(self, raw: dict) -> dict:
+        args = _GoalArgs.model_validate(raw)
+        rows = self._goal_rows()
         if args.name:
             needle = args.name.casefold()
             rows = [row for row in rows if needle in str(row.get("name") or "").casefold()]
-        return {"status": "ok", "goals": rows}
+        goals = []
+        for row in rows:
+            # Written like every other recorded amount ("RM2,500.00"), so the
+            # reader and the checks see money and not a bare number.
+            target, saved = (Decimal(str(row.get(key) or 0)) for key in ("target_amount", "current_amount"))
+            goals.append({**row, "target_amount": _money(target), "current_amount": _money(saved),
+                          "remaining_to_goal": _money(max(Decimal("0"), target - saved))})
+        return {"status": "ok", "goals": goals}
 
     def _reminder_dates(self, args: _ReminderRangeArgs) -> tuple[date, date]:
         today = self._malaysia_now().date()
@@ -1924,9 +2164,7 @@ class AgentToolExecutor:
             return today, today + timedelta(days=30)
         return args.start_date or today, args.end_date or today + timedelta(days=30)
 
-    def _upcoming_reminders(self, raw: dict) -> dict:
-        args = _ReminderRangeArgs.model_validate(raw)
-        start, end = self._reminder_dates(args)
+    def _reminder_rows(self, start: date, end: date) -> list[dict]:
         malaysia = ZoneInfo("Asia/Kuala_Lumpur")
         start_at = datetime.combine(start, time.min, tzinfo=malaysia).astimezone(
             timezone.utc
@@ -1934,7 +2172,7 @@ class AgentToolExecutor:
         end_at = datetime.combine(
             end + timedelta(days=1), time.min, tzinfo=malaysia
         ).astimezone(timezone.utc)
-        rows = self._execute(
+        return self._execute(
             self.admin_client.table("reminders")
             .select("id,title,amount,due_at,lead_days,recurrence,next_trigger_at,enabled")
             .eq("user_id", self.user_id)
@@ -1944,10 +2182,17 @@ class AgentToolExecutor:
             .order("due_at", desc=False)
             .limit(50)
         ) or []
+
+    def _upcoming_reminders(self, raw: dict) -> dict:
+        args = _ReminderRangeArgs.model_validate(raw)
+        start, end = self._reminder_dates(args)
         return {
             "status": "ok",
             "period": {"start": start.isoformat(), "end": end.isoformat()},
-            "reminders": rows,
+            "reminders": [
+                {**row, "amount": _money(row["amount"])} if row.get("amount") is not None else row
+                for row in self._reminder_rows(start, end)
+            ],
         }
 
     def _report_summary(self, raw: dict) -> dict:
@@ -1961,8 +2206,14 @@ class AgentToolExecutor:
             "status": "ok",
             "spending": spending,
             "budget": budget,
+            **self._income_section(date.fromisoformat(spending["period"]["start"]), date.fromisoformat(spending["period"]["end"]), args.category_name),
             "savings": goals,
         }
+
+    def _income_section(self, start: date, end: date, category_name: str | None) -> dict:
+        """The income beside a budget. Spending on one category alone cannot be weighed against it."""
+        flow = {} if category_name else self._cash_flow(start, end)
+        return {"income": {"status": "ok", "period": {"start": start.isoformat(), "end": end.isoformat()}, **flow}} if flow else {}
 
     def _financial_overview(self, raw: dict) -> dict:
         args = _OverviewArgs.model_validate(raw)
@@ -1981,6 +2232,7 @@ class AgentToolExecutor:
             "budget": self._budget_status(
                 {"month": start, "category_name": args.category_name}
             ),
+            **self._income_section(start, next_month - timedelta(days=1), args.category_name),
             "savings": self._savings_goals({"name": args.goal_name}),
             "reminders": self._upcoming_reminders({"range": args.reminder_range}),
         }

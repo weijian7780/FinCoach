@@ -199,13 +199,28 @@ def source_record(source_id: UUID):
     return row
 
 
+def rolled_back(source: dict) -> bool:
+    """Whether an administrator went back to an older version and has not moved on since.
+
+    Restoring leaves the newer text behind as the latest prepared version, so the
+    panel would offer that rejected text for publishing. Archiving decides nothing
+    about versions; saving, preparing or publishing one is a new decision.
+    """
+    if source["published_revision_id"] in (None, source["latest_revision_id"]):
+        return False
+    last = admin_read(get_supabase().table("admin_audit_logs").select("action").eq("target_type", "knowledge_source")
+                      .eq("target_id", str(source["id"])).neq("action", "knowledge.archive").order("id", desc=True).limit(1)).data
+    return bool(last) and last[0]["action"] == "knowledge.restore"
+
+
 @router.get("/knowledge/{source_id}")
 def knowledge_detail(source_id: UUID, user=Depends(administrator)):
     client = get_supabase()
     source = source_record(source_id)
     revisions = admin_read(client.table("knowledge_revisions").select("id,title,status,checked_at,created_at,chunk_count,error_message,file_path").eq("source_id", str(source_id)).order("created_at", desc=True).order("id", desc=True).limit(50)).data
     latest = admin_read(client.table("knowledge_revisions").select("*").eq("id", source["latest_revision_id"]).maybe_single()).data if source["latest_revision_id"] else None
-    return dict(source=source, revisions=revisions, latest=latest)
+    set_aside = bool(latest) and latest["status"] == "ready" and rolled_back(source)
+    return dict(source=source, revisions=revisions, latest=latest, rolled_back=set_aside)
 
 
 @router.post("/uploads")
@@ -312,6 +327,11 @@ class KnowledgeAction(BaseModel):
 
 @router.post("/knowledge/{source_id}/actions")
 def knowledge_action(source_id: UUID, body: KnowledgeAction, user=Depends(administrator)):
+    if body.action == "publish":
+        # A page opened before the restore still shows Publish for the rejected text.
+        found = admin_read(get_supabase().table("knowledge_sources").select("id,published_revision_id,latest_revision_id").eq("id", str(source_id)).limit(1)).data
+        if found and rolled_back(found[0]):
+            raise HTTPException(409, "This record changed. Reload before continuing.")
     return admin_rpc("admin_knowledge_action", dict(p_actor=user.user_id, p_source=str(source_id), p_revision=str(body.revision_id) if body.revision_id else None,
                     p_action=body.action, p_expected=str(body.expected_revision_id) if body.expected_revision_id else None))
 

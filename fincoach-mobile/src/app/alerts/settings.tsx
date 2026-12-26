@@ -10,12 +10,15 @@ import { appDialog } from '@/components/ui/app-dialog';
 import { authColors, authFont } from '@/constants/auth-theme';
 import { ensureNotificationPreferences, saveNotificationPreferences } from '@/lib/alerts';
 import {
+  BUDGET_WARNING_PERCENT_OPTIONS,
+  DEFAULT_BUDGET_WARNING_PERCENT,
   formatLeadDays,
   formatNotificationTime,
   formatSpendingSchedule,
   normalizeReminderTime,
 } from '@/lib/alerts-domain';
 import { useAuth } from '@/lib/auth-context';
+import { loadBudgetWarningPercent, saveBudgetWarningPercent } from '@/lib/budget-warning-setting';
 import { loadNotificationSdk, openNotificationSettings } from '@/lib/notification-platform';
 import type {
   NotificationPreferences,
@@ -68,13 +71,15 @@ export default function NotificationSettingsScreen() {
   const [sheetKind, setSheetKind] = useState<SheetKind | null>(null);
   const [sheetPage, setSheetPage] = useState<SheetPage>('main');
   const [draft, setDraft] = useState<NotificationPreferences | null>(null);
+  const [warningPercent, setWarningPercent] = useState(DEFAULT_BUDGET_WARNING_PERCENT);
+  const [warningSheetOpen, setWarningSheetOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!userId) return;
     setLoading(true);
     setError(null);
     try {
-      const [savedPreferences, permission] = await Promise.all([
+      const [savedPreferences, permission, savedWarningPercent] = await Promise.all([
         ensureNotificationPreferences(userId),
         loadNotificationSdk()
           .then(async (sdk) => {
@@ -82,8 +87,10 @@ export default function NotificationSettingsScreen() {
             return status.status === 'granted';
           })
           .catch(() => null),
+        loadBudgetWarningPercent(userId),
       ]);
       setPreferences(normalizePreferenceTimes(savedPreferences));
+      setWarningPercent(savedWarningPercent);
       setPhoneEnabled(permission);
     }
     catch { setError('Could not load notification settings. Check your connection and try again.'); }
@@ -114,6 +121,19 @@ export default function NotificationSettingsScreen() {
       return false;
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function chooseWarningPercent(percent: number) {
+    if (!userId) return;
+    const previous = warningPercent;
+    setWarningPercent(percent);
+    setWarningSheetOpen(false);
+    try {
+      setWarningPercent(await saveBudgetWarningPercent(userId, percent));
+    } catch {
+      setWarningPercent(previous);
+      appDialog.open('Could not save', 'Try choosing the warning level again.');
     }
   }
 
@@ -205,10 +225,11 @@ export default function NotificationSettingsScreen() {
               iconColor="#BA1A1A"
               iconBackground="#FCE8E8"
               title="Budget alerts"
-              description="80% warning and limit exceeded"
+              description={`${warningPercent}% warning and limit exceeded`}
               enabled={preferences.budget_enabled}
               disabled={saving}
               onToggle={(value) => void persistPatch({ budget_enabled: value })}
+              onOpen={() => setWarningSheetOpen(true)}
             />
             <View style={styles.divider} />
             <PreferenceRow
@@ -273,7 +294,68 @@ export default function NotificationSettingsScreen() {
         onUpdate={updateDraft}
         onDone={() => void saveSheet()}
       />
+
+      <BudgetWarningSheet
+        visible={warningSheetOpen}
+        selected={warningPercent}
+        bottomInset={insets.bottom}
+        onClose={() => setWarningSheetOpen(false)}
+        onSelect={(percent) => void chooseWarningPercent(percent)}
+      />
     </View>
+  );
+}
+
+function BudgetWarningSheet({
+  visible,
+  selected,
+  bottomInset,
+  onClose,
+  onSelect,
+}: {
+  visible: boolean;
+  selected: number;
+  bottomInset: number;
+  onClose: () => void;
+  onSelect: (percent: number) => void;
+}) {
+  return (
+    <Modal
+      animationType="slide"
+      hardwareAccelerated
+      onRequestClose={onClose}
+      presentationStyle="overFullScreen"
+      statusBarTranslucent
+      transparent
+      visible={visible}>
+      <View style={styles.modalRoot}>
+        <Pressable accessibilityLabel="Close budget warning settings" onPress={onClose} style={styles.backdrop} />
+        <View style={[styles.sheet, { paddingBottom: Math.max(bottomInset, 14) }]}>
+          <View style={styles.grabber} />
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.sheetContent}>
+            <View style={styles.sheetTitleBlock}>
+              <Text style={styles.sheetTitle}>Warn me at</Text>
+              <Text style={styles.sheetDescription}>
+                Get a warning when spending reaches this share of a budget limit. You are always told when a limit is exceeded. Saved on this phone.
+              </Text>
+            </View>
+            <View style={[styles.optionList, { paddingHorizontal: 0 }]}>
+              {BUDGET_WARNING_PERCENT_OPTIONS.map((percent) => (
+                <SelectionOption
+                  key={percent}
+                  label={`${percent}% of the limit`}
+                  selected={selected === percent}
+                  onPress={() => onSelect(percent)}
+                />
+              ))}
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
   );
 }
 

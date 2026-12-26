@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canPublish, knowledgeProvenanceLabel, knowledgeSaveNotice, validateKnowledgeContent, validateKnowledgeSave } from '../src/knowledge-editor.ts';
+import { canPublish, knowledgeProvenanceLabel, knowledgeSaveNotice, validateKnowledgeContent, validateKnowledgeSave, restoredNotice } from '../src/knowledge-editor.ts';
 
 const editor = { title: 'Existing compound-interest guidance', content: 'Existing saved content.', urls: '', checked_at: '', expected_revision_id: 'revision-1' };
 const saved = { source: { id: 'source-1', latest_revision_id: 'revision-1' }, latest: { id: 'revision-1', source_urls: [], file_path: null, status: 'published' } };
@@ -71,4 +71,15 @@ test('archived documents can be published again from their prepared version', ()
   assert.equal(canPublish({ source: { archived: false }, latest: { status: 'published' } }), false);
   assert.equal(canPublish({ source: { archived: true }, latest: { status: 'draft' } }), false);
   assert.equal(canPublish({ source: { archived: false }, latest: null }), false);
+});
+
+test('a text set aside by restoring an older version cannot be published with one click', () => {
+  assert.equal(canPublish({ source: { archived: false }, latest: { status: 'ready' }, rolled_back: true }), false);
+  assert.equal(canPublish({ source: { archived: true }, latest: { status: 'ready' }, rolled_back: true }), false);
+  assert.equal(canPublish({ source: { archived: false }, latest: { status: 'ready' }, rolled_back: false }), true);
+});
+
+test('the page says which version is public and how to choose another', () => {
+  assert.match(restoredNotice(false), /older version was restored.*AI coach uses that one.*Restore version/);
+  assert.match(restoredNotice(true), /archived.*bring it back.*Restore version/);
 });

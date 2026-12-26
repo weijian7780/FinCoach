@@ -341,10 +341,15 @@ def test_a_rejected_reply_is_written_once_more_and_the_second_reply_is_shown(mon
     assert len(prompts) == 2
 
 
+def _figures_alone(scenario):
+    """The estimate as code writes it, and a line that says a personal explanation is missing."""
+    return service._format_fast_verified_read("predict_savings", predict(scenario)) + "\n\n" + service.availability_notice("en")
+
+
 def test_two_rejected_replies_give_the_code_figures_and_never_a_third_call(monkeypatch):
     content, model, prompts = _turn_replies(
         monkeypatch, "steady_daily_spending", [TYPED_AMOUNT, UNKNOWN_FIELD])
-    assert content == service._format_fast_verified_read("predict_savings", predict("steady_daily_spending"))
+    assert content == _figures_alone("steady_daily_spending")
     assert model == "fincoach-verified-read" and len(prompts) == 2
 
 
@@ -359,7 +364,7 @@ def test_a_good_first_reply_is_written_only_once(monkeypatch):
 def test_a_writer_error_is_not_retried(monkeypatch):
     content, model, prompts = _turn_replies(
         monkeypatch, "steady_daily_spending", [RuntimeError("writer down")])
-    assert content == service._format_fast_verified_read("predict_savings", predict("steady_daily_spending"))
+    assert content == _figures_alone("steady_daily_spending")
     assert model == "fincoach-verified-read" and len(prompts) == 1
 
 
@@ -376,7 +381,7 @@ def test_the_retry_prompt_carries_the_first_reply_and_the_retry_instruction(monk
                                       "allowance_based_income"])
 def test_providers_down_still_give_the_code_written_figures(scenario, monkeypatch):
     content, model, _ = _turn(monkeypatch, scenario, None)
-    assert content == service._format_fast_verified_read("predict_savings", predict(scenario))
+    assert content == _figures_alone(scenario)
     assert model == "fincoach-verified-read"
 
 
@@ -474,3 +479,30 @@ def test_the_writer_prompt_changes_only_by_the_question_text():
     first = service._prediction_prompt("first question text", "en", "explain", fields)
     second = service._prediction_prompt("a completely different message", "en", "explain", fields)
     assert first.replace("first question text", "") == second.replace("a completely different message", "")
+
+
+# ---- Since Version C: one wrong sentence no longer costs a second AI call ----
+
+GOOD_START = "Your spending of {{recorded_spending}} is what this estimate starts from."
+
+
+def test_a_wrong_sentence_after_the_answer_goes_without_a_retry(monkeypatch):
+    content, model, prompts = _turn_replies(
+        monkeypatch, "steady_daily_spending", [GOOD_START + " You could cut RM75 a week. That would help. Record every payment."])
+    spent = predict("steady_daily_spending")["recorded_expenses"]
+    assert content.startswith(f"Your spending of {spent} is what this estimate starts from. Record every payment.\n\n")
+    assert model == "test-writer" and len(prompts) == 1
+
+
+def test_a_wrong_answer_sentence_is_still_written_once_more(monkeypatch):
+    content, model, prompts = _turn_replies(
+        monkeypatch, "steady_daily_spending", ["Yes, you can save RM9,999. " + GOOD_START, GOOD_START])
+    assert len(prompts) == 2 and model == "test-writer" and "9,999" not in content
+
+
+@pytest.mark.parametrize("wrong", [
+    "Your income is {{recorded_spending}}.", "You have {{projected_spending}} left.", "You will save {{projected_spending}}.",
+])
+def test_a_field_used_for_something_else_is_caught(monkeypatch, wrong):
+    content, _, _ = _turn_replies(monkeypatch, "steady_daily_spending", [f"{GOOD_START} {wrong}"])
+    assert wrong.split("{{")[0].strip() not in content

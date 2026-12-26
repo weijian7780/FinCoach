@@ -18,28 +18,40 @@ services:
     environment:
       WEB_SEARCH_PROVIDER: "exa"
       WEB_SEARCH_DEFAULT_COUNTRY_CODE: "MY"
-      # 2026-11-08 Luna release: GPT-6 Luna reads questions, judges evidence,
-      # writes and checks; free Nemotron (the primary slot) backs each up.
+      # 2026-12-21: the main model on OpenRouter reads, judges, writes, checks.
+      # Its name comes from DOCKER_COACH_MAIN_MODEL in .env, now DeepSeek V4.1
+      # Flash 1214 (was openai/gpt-6-luna until 2026-12-21). Only Compose reads
+      # that name, so running the backend outside Docker is unchanged.
+      # Experiential Labs GPT-6 Luna (the "primary" slot) backs each up.
+      # Experiential was ~3x slower on long research prompts, causing timeouts.
       # Gemini (LLM_* in .env) is used only by the receipt module.
       COACH_STRUCTURED_PROVIDER_ORDER: "writer_first"
       COACH_WRITER_FALLBACK_BASE_URL: "https://openrouter.ai/api/v1"
       COACH_WRITER_FALLBACK_API_KEY_ENV: "OPENROUTER_API_KEY"
-      COACH_WRITER_FALLBACK_MODEL: "openai/gpt-6-luna"
+      COACH_WRITER_FALLBACK_MODEL: "${DOCKER_COACH_MAIN_MODEL:?Set DOCKER_COACH_MAIN_MODEL in .env}"
       COACH_WRITER_PROVIDER_ORDER: "fallback_first"
       COACH_PRIMARY_REASONING: "off"
       COACH_VERIFIER_BASE_URL: "https://openrouter.ai/api/v1"
       COACH_VERIFIER_API_KEY_ENV: "OPENROUTER_API_KEY"
-      COACH_VERIFIER_MODEL: "openai/gpt-6-luna"
+      COACH_VERIFIER_MODEL: "${DOCKER_COACH_MAIN_MODEL:?Set DOCKER_COACH_MAIN_MODEL in .env}"
       ADMIN_STATIC_DIR: /app/admin-static
-      # Local Docker Desktop primary; deployment-specific override of .env.
-      # OpenRouter Nemotron (free) is the backup for every coach job.
-      LLM_PRIMARY_MODEL: "nvidia/nemotron-3.5-super-vl:free"
+      # Local Docker Desktop primary slot; deployment-specific override of .env.
+      LLM_PRIMARY_BASE_URL: "https://api.experientiallabs.ai/v1"
+      LLM_PRIMARY_API_KEY: "${EXPERIENTIAL_API_KEY}"
+      LLM_PRIMARY_MODEL: "gpt-6-luna"
+      # Receipt text cleanup stays on OpenRouter Nemotron (receipts unchanged).
+      RECEIPT_CLEANUP_PRIMARY_BASE_URL: "https://openrouter.ai/api/v1"
+      RECEIPT_CLEANUP_PRIMARY_API_KEY_ENV: "OPENROUTER_API_KEY"
+      RECEIPT_CLEANUP_PRIMARY_MODEL: "nvidia/nemotron-3.5-super-vl:free"
       LLM_PRIMARY_MAX_TOKENS: "4096"
       COACH_RESEARCH_POLICY_ENABLED: "true"
       COACH_RESEARCH_MAX_WORDS: "500"
       COACH_RESEARCH_VERIFIER_MAX_SECONDS: "60"
       # LLM-first read interpretation (merged from the 2026-10-17 candidate).
       COACH_LLM_INTERPRETATION_ENABLED: "true"
+      # Product check by meaning on every AI-written reply ("true"), or only on
+      # replies the word filter flags ("false": faster). Restart to apply.
+      COACH_PRODUCT_CHECK_EVERY_REPLY: "true"
       COACH_REQUEST_DEADLINE_SECONDS: "90"
       # One structured call shares 15 seconds across providers: Gemini can use
       # up to 12 seconds, with 3 seconds reserved for DeepSeek if it times out.

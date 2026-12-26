@@ -41,10 +41,19 @@ export function knowledgeProvenanceLabel(editor: KnowledgeEditor, detail: SavedK
   return 'No original file or source links recorded';
 }
 
-/** Publishing an archived document's current prepared version un-archives it. */
-export function canPublish(detail: { source: { archived: boolean }; latest: { status: string } | null }) {
+/** Publishing an archived document's current prepared version un-archives it. A text that was
+ * set aside by restoring an older version is never one click away from the public. */
+export function canPublish(detail: { source: { archived: boolean }; latest: { status: string } | null; rolled_back?: boolean }) {
+  if (detail.rolled_back) return false;
   const status = detail.latest?.status;
   return status === 'ready' || (detail.source.archived && status === 'published');
+}
+
+/** Shown in place of "Ready to publish" after an older version was restored. */
+export function restoredNotice(archived: boolean) {
+  return archived
+    ? 'This document is archived. To bring it back, choose Restore version in Version history.'
+    : 'An older version was restored, and the AI coach uses that one. To use this newer text instead, choose Restore version in Version history.';
 }
 
 export function knowledgeSaveNotice(status: string | undefined) {

@@ -60,10 +60,13 @@ export function formatBackupSize(bytes: number | null) {
 }
 
 export function formatBackupDate(value: string) {
+  const date = new Date(value);
+  // An unreadable stored date is shown as stored instead of crashing the list.
+  if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat('en-MY', {
     dateStyle: 'medium',
     timeStyle: 'short',
-  }).format(new Date(value));
+  }).format(date);
 }
 
 export function BackupCard({

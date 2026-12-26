@@ -1,0 +1,461 @@
+{
+ "about": "Ten real \"why\" questions asked once each on Version B, 2026-12-26, two made-up students. The AI text is unchanged; only the own_category_1 field names are written category_a, as Version C calls them.",
+ "answers": [
+  {
+   "n": 1,
+   "student": "first",
+   "question": "Why did I spend more than last month?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_period_comparison",
+     "period": {
+      "kind": "months",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": [
+       "2026-11",
+       "2026-12"
+      ]
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": "2026-11",
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "comparison",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "You've spent {{total_spending_more_than_before}} more so far in December 2026 than in all of November 2026, and Food is the biggest reason, up {{food_more_than_before}}. Others also rose by {{others_more_than_before}} and Entertainment by {{entertainment_more_than_before}}. December isn't finished yet, so these figures are not final.",
+   "shown_text_by": "ai"
+  },
+  {
+   "n": 2,
+   "student": "first",
+   "question": "Why am I over my budget?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_budget_status",
+     "period": {
+      "kind": "default",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "advice",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "You're over budget so far because total spending of {{total_spending}} is {{over_budget}} above your {{monthly_budget}} budget. Food passed its {{food_limit}} limit by {{food_over_limit}}, and Entertainment passed its {{entertainment_limit}} limit by {{entertainment_over_limit}}. Rent took {{rent_spending}} and has no limit of its own, so it isn't counted against any category limit. December isn't finished yet, so these figures are not final.",
+   "shown_text_by": "ai"
+  },
+  {
+   "n": 3,
+   "student": "first",
+   "question": "Why is my laptop goal still so far?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_savings_goals",
+     "period": {
+      "kind": "default",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": "laptop",
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "Your Laptop goal is still far because you have saved {{goal_1_saved}} of the {{goal_1_target}} target, leaving {{goal_1_to_go}} to go. Reaching it by 30 June 2027 would need about {{goal_1_needed_per_month}} a month, but this month you spent {{spent_above_income}} more than your income, so nothing was left to add.",
+   "shown_text_by": "ai"
+  },
+  {
+   "n": 4,
+   "student": "first",
+   "question": "why my transport so high ah this month",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_spending_summary",
+     "period": {
+      "kind": "this_month",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "named",
+      "name": "transport",
+      "built_in": "Transport"
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "advice",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "Transport is high so far because you made {{transport_payments}} Transport payments in December 2026, compared with {{transport_payments_before}} in November 2026, and it has already passed its {{transport_limit}} limit by {{transport_over_limit}}. It has also cost {{transport_more_than_before}} more than in all of November 2026, with the largest single Transport payment at {{transport_largest_payment}}. The fields show the counts and amounts but not what each payment was for, so the reason for the extra payments isn't recorded.",
+   "shown_text_by": "ai"
+  },
+  {
+   "n": 5,
+   "student": "first",
+   "question": "Explain my money situation this month",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_financial_overview",
+     "period": {
+      "kind": "this_month",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "You are over budget so far this month, mainly because Food is your biggest cost at {{food_spending}} ({{food_share}} of total spending), and it is already {{food_more_than_before}} higher than all of November 2026. In total you are {{over_budget}} over your {{monthly_budget}} budget, and December 2026 is not finished yet, so these figures are not final. For Laptop, you have saved {{goal_1_saved}} of the {{goal_1_target}} target.",
+   "shown_text_by": "ai"
+  },
+  {
+   "n": 6,
+   "student": "second",
+   "question": "How come my transport jumped this month?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_spending_summary",
+     "period": {
+      "kind": "this_month",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "named",
+      "name": "transport",
+      "built_in": "Transport"
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": true,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "Transport is up so far mainly because you made {{transport_payments}} Transport payments in December 2026, against {{transport_payments_before}} in November 2026. Transport has already cost {{transport_more_than_before}} more than in all of November 2026, and it is {{transport_over_limit}} over its {{transport_limit}} limit, with the largest single payment at {{transport_largest_payment}}. The fields show the counts and amounts but not what each payment was for, so the reason for the extra payments isn't recorded.",
+   "shown_text_by": "code"
+  },
+  {
+   "n": 7,
+   "student": "second",
+   "question": "Kenapa bajet saya tinggal sikit je bulan ni?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_budget_status",
+     "period": {
+      "kind": "this_month",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "ms",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "Bajet anda tinggal {{left_in_budget}} daripada {{monthly_budget}} setakat ini kerana beberapa kategori menyerap lebih banyak daripada bulan lepas. Transport sudah melepasi had {{transport_limit}} sebanyak {{transport_over_limit}}, dan {{category_a_name}} mengambil {{category_a_spending}} tanpa had tersendiri. Jumlah perbelanjaan setakat ini juga lebih tinggi berbanding November, tetapi tempoh belum tamat, jadi angka ini belum muktamad.",
+   "shown_text_by": "ai"
+  },
+  {
+   "n": 8,
+   "student": "second",
+   "question": "为什么我的支出比上个月多？",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_period_comparison",
+     "period": {
+      "kind": "months",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": [
+       "2026-11",
+       "2026-12"
+      ]
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "zh",
+    "requested_output": "comparison",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "到目前为止，12月的支出已比11月全月多出 {{total_spending_more_than_before}}，主要因为 Education 增加了 {{education_more_than_before}}，{{category_a_name}} 增加了 {{category_a_more_than_before}}，Transport 增加了 {{transport_more_than_before}}。这些是记录到 2026-12-26 的累计数字，本月还没结束，所以还不是最终结果。",
+   "shown_text_by": "code"
+  },
+  {
+   "n": 9,
+   "student": "second",
+   "question": "why boba runs eat so much of my money",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_spending_summary",
+     "period": {
+      "kind": "default",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "named",
+      "name": "boba runs",
+      "built_in": "Food"
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "{{category_a_name}} has cost {{category_a_more_than_before}} more so far in December 2026 than in all of November 2026, mainly because you made {{category_a_payments}} {{category_a_name}} payments compared with {{category_a_payments_before}} before. It is {{category_a_share}} of your spending so far, and the largest single payment was {{category_a_largest_payment}}. The fields don't show why the payments increased, and the period isn't finished yet.",
+   "shown_text_by": "ai"
+  },
+  {
+   "n": 10,
+   "student": "second",
+   "question": "What is holding back my Japan trip savings?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_savings_goals",
+     "period": {
+      "kind": "default",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": "Japan trip",
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "What's holding back Japan Trip is that you have saved {{goal_1_saved}} of the {{goal_1_target}} target, so {{goal_1_to_go}} is still to go. Reaching the goal by 2027-11-30 would need about {{goal_1_needed_per_month}} a month, and this month {{income_left}} of your income is not spent yet. The fields show only these figures, not how much of the unspent income is actually set aside for Japan Trip.",
+   "shown_text_by": "ai"
+  }
+ ]
+}

@@ -147,7 +147,7 @@ class AgentToolExecutorTests(unittest.TestCase):
         self.assertEqual(
             profile,
             {
-                "status": "ok", "monthly_allowance": "RM500.00", "income_source": "Allowance",
+                "status": "ok", "name": "Private User", "monthly_allowance": "RM500.00", "income_source": "Allowance",
                 "financial_status": "student", "coaching_style": "direct", "year_of_study": "3",
             },
         )

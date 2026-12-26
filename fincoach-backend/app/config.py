@@ -86,6 +86,9 @@ COACH_MODEL_LISTING_RETRY_SECONDS = float(os.environ.get("COACH_MODEL_LISTING_RE
 # The one product-policy re-check: its time limit and reply length.
 COACH_PRODUCT_RECHECK_SECONDS = float(os.environ.get("COACH_PRODUCT_RECHECK_SECONDS", "8"))
 COACH_PRODUCT_RECHECK_MAX_TOKENS = int(os.environ.get("COACH_PRODUCT_RECHECK_MAX_TOKENS", "300"))
+# Product check by meaning on every model-written reply (true), or only on the
+# replies the word check flags (false: faster, but wording decides what is checked).
+COACH_PRODUCT_CHECK_EVERY_REPLY = _environment_flag("COACH_PRODUCT_CHECK_EVERY_REPLY", False)
 
 # ---- Gemini-first receipt interpretation (image + supporting OCR lines) ----
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")

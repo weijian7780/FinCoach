@@ -458,9 +458,10 @@ class WebResearchCache:
     last_error: str | None = None
     # Bounded operational metadata only: never page text or provider messages.
     extraction_events: list[dict[str, Any]] = field(default_factory=list)
-    # Request-local normalized search identities; diagnostic events hold hashes,
-    # not proposed or owner-derived search text.
-    sent_searches: set[str] = field(default_factory=set)
+    # Request-local normalized search identities (wording + provider scope).
+    # Diagnostic events hold hashes, not proposed or owner-derived search text.
+    # A list rather than a set preserves the wording order for the retry prompt.
+    sent_searches: list[tuple[str, tuple]] = field(default_factory=list)
     skipped_searches: list[dict[str, str]] = field(default_factory=list)
     privacy_skips: list[dict[str, bool]] = field(default_factory=list)
     exa_cost_dollars: float | None = None
@@ -568,6 +569,39 @@ def _parse_results(response: Any) -> list[WebResult]:
     return results
 
 
+def _normalized_query(query: Any) -> str:
+    """Compare search wording without case or whitespace differences."""
+    return " ".join(str(query or "").split()).casefold()
+
+
+def _search_scope(*, caged: bool, public_policy: bool,
+                  official_domains: tuple[str, ...] = (),
+                  discovery_mode: Literal["institution", "broader"] = "institution",
+                  country: str | None = None) -> tuple:
+    """Options that make the same words a different provider request.
+
+    Public-policy discovery is bounded either by a restricted official-domain
+    list or by the regional boost, never both. ``discovery_mode`` stays part of
+    the identity: an institution retry and a broader retry express different
+    discovery intents even when no trusted host was identified.
+    """
+    if public_policy:
+        domains = tuple(host for host in official_domains
+                        if discovery_mode == "institution"
+                        and classify_tier("https://" + host) in {1, 2})
+        if domains:
+            return ("public_policy", discovery_mode, domains)
+        return ("public_policy", discovery_mode, "country",
+                country or WEB_SEARCH_DEFAULT_COUNTRY)
+    if caged:
+        return ("caged",)
+    return ("general", country or WEB_SEARCH_DEFAULT_COUNTRY)
+
+
+def _search_identity(query: str, scope: tuple) -> tuple[str, tuple]:
+    return (_normalized_query(query), scope)
+
+
 def _search_pass(client: Any, query: str, *, caged: bool, max_results: int, timeout: float,
                  errors: list[str] | None = None, public_policy: bool = False,
                  official_domains: tuple[str, ...] = (),
@@ -584,9 +618,13 @@ def _search_pass(client: Any, query: str, *, caged: bool, max_results: int, time
     excluded. Each pass fails closed to ``[]`` so one bad call can't break a turn.
     """
     started = monotonic()
-    normalized = " ".join(str(query or "").split()).casefold()
-    key = (query, caged, max_results, public_policy, official_domains, discovery_mode)
-    if cache is not None and normalized in cache.sent_searches:
+    normalized = _normalized_query(query)
+    scope = _search_scope(caged=caged, public_policy=public_policy,
+                          official_domains=official_domains,
+                          discovery_mode=discovery_mode, country=country)
+    identity = _search_identity(query, scope)
+    key = (query, caged, max_results, public_policy, official_domains, discovery_mode, country)
+    if cache is not None and identity in cache.sent_searches:
         cache.skipped_searches.append({"reason": "duplicate_search",
             "query_hash": sha256(normalized.encode("utf-8")).hexdigest()})
         if key in cache.searches:
@@ -607,7 +645,7 @@ def _search_pass(client: Any, query: str, *, caged: bool, max_results: int, time
         if cache is not None:
             cache.search_calls += 1
             if normalized:
-                cache.sent_searches.add(normalized)
+                cache.sent_searches.append(identity)
         if public_policy:
             # Broad Malaysian official guidance, rather than a finance/news bias.
             # Domain preference is discovery, not proof of authority. Restrict
@@ -1186,6 +1224,9 @@ def research_evidence(
     # A new phrase is usable only after the owner-scoped comparison immediately
     # before the search. A failing guard cannot authorize the old query.
     search_query = query
+    scope = _search_scope(caged=not unrestricted, public_policy=public_policy,
+                          official_domains=official_domains,
+                          discovery_mode=discovery_mode, country=country)
     if web_query_guard is not None:
         try:
             guard_options = ({"timeout": max(0, timeout - (monotonic() - started))}
@@ -1208,6 +1249,27 @@ def research_evidence(
                     cache.privacy_skips.append({"privacy_guard_unavailable": True})
                 return ResearchOutcome([], False, "privacy_skip_owned_name")
             search_query = guarded_query
+            # A retry may shorten back to a phrase already sent in this scope.
+            # Ask the same privacy guard for one different phrase, giving it the
+            # public wording already tried. It re-checks owned names and re-masks
+            # numbers; no unsafe phrase can be authorized by this call.
+            if (cache is not None and getattr(web_query_guard, "accepts_avoid", False)
+                    and _search_identity(search_query, scope) in cache.sent_searches):
+                tried = tuple(dict.fromkeys(word for word, _ in cache.sent_searches))
+                alternative_options = {"timeout": max(0, timeout - (monotonic() - started)),
+                                       "avoid": tried}
+                if getattr(web_query_guard, "accepts_shorten", False):
+                    alternative_options["shorten"] = True
+                try:
+                    alternative = web_query_guard(web_query or "", query, **alternative_options)
+                except Exception:
+                    alternative = None
+                if alternative is SKIP_UNSAFE_SEARCH:
+                    if cache is not None:
+                        cache.privacy_skips.append({"privacy_guard_skip": True})
+                    return ResearchOutcome([], False, "privacy_skip_owned_name")
+                if isinstance(alternative, str) and alternative.strip():
+                    search_query = alternative
     remaining = timeout - (monotonic() - started)
     if remaining <= 0:
         return ResearchOutcome([], False, "search_deadline")

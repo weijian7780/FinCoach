@@ -141,7 +141,7 @@ def test_normalized_duplicate_is_skipped_after_privacy_guard(monkeypatch):
     cache = web_research.WebResearchCache()
     with (patch.dict(sys.modules, {'tavily': SimpleNamespace(TavilyClient=lambda **kw: client)}),
           patch.object(web_research, 'extract_passages', return_value={})):
-        for phrase, mode in [('CDS  ACCOUNT Malaysia', 'institution'), ('cds account malaysia', 'broader')]:
+        for phrase, mode in [('CDS  ACCOUNT Malaysia', 'institution'), ('cds account malaysia', 'institution')]:
             web_research.research_evidence('legacy Malaysia', api_key='test', cache=cache, timeout=4,
                 public_policy=True, single_search=True, discovery_mode=mode,
                 web_query=phrase, web_query_guard=lambda proposed, legacy: proposed)
@@ -157,7 +157,7 @@ def test_duplicate_privacy_fallback_is_not_sent_twice(monkeypatch):
     cache = web_research.WebResearchCache()
     with (patch.dict(sys.modules, {'tavily': SimpleNamespace(TavilyClient=lambda **kw: client)}),
           patch.object(web_research, 'extract_passages', return_value={})):
-        for phrase, mode in [('legacy Malaysia', 'institution'), ('unsafe proposed', 'broader')]:
+        for phrase, mode in [('legacy Malaysia', 'institution'), ('unsafe proposed', 'institution')]:
             web_research.research_evidence('legacy Malaysia', api_key='test', cache=cache, timeout=4,
                 public_policy=True, single_search=True, discovery_mode=mode,
                 web_query=phrase, web_query_guard=lambda proposed, legacy: legacy)
@@ -179,20 +179,22 @@ def test_duplicate_is_recorded_in_policy_diagnostics(monkeypatch):
             generate=MagicMock(return_value=assessment_reply('CDS account requirements')),
             budget=llm.CoachRequestBudget.start(), api_key='test', web_enabled=True, max_results=4, timeout=4,
             web_query_guard=lambda proposed, legacy: proposed or legacy)
-    assert client.search.call_count == 1
+    assert client.search.call_count == 2
     assert decision.diagnostics['skipped_searches']
     assert all(set(x) == {'reason', 'query_hash'} for x in decision.diagnostics['skipped_searches'])
 
 
-def test_duplicate_is_skipped_even_between_search_modes():
+def test_regional_fallback_is_sent_after_a_thin_caged_pass_in_the_same_request():
     client = MagicMock()
     client.search.return_value = {'results': [{'title': 'Bursa', 'url': SOURCE.url,
                                                 'content': SOURCE.content, 'score': .9}]}
     cache = web_research.WebResearchCache()
     with patch.dict(sys.modules, {'tavily': SimpleNamespace(TavilyClient=lambda **kw: client)}):
         web_research.search_web('CDS account Malaysia', api_key='test', cache=cache)
-    assert client.search.call_count == 1
-    assert len(cache.skipped_searches) == 1
+    # The caged and regional passes request different provider scopes, so the
+    # second pass is not a repeat of the first even though the words match.
+    assert client.search.call_count == 2
+    assert cache.skipped_searches == []
 
 
 def test_skipped_empty_duplicate_is_not_a_new_web_attempt():

@@ -1,0 +1,221 @@
+{
+ "about": "Written on 2026-12-26 before the first line of C.2.3 code.",
+ "sentences": [
+  {
+   "lang": "en",
+   "says": "more",
+   "text": "You've spent {{total_spending}} so far, and that is already above the whole of November at {{total_spending_before}}."
+  },
+  {
+   "lang": "en",
+   "says": "more",
+   "text": "December stands at {{total_spending}}, and it is higher than November's {{total_spending_before}}."
+  },
+  {
+   "lang": "en",
+   "says": "more",
+   "text": "{{total_spending}} has gone out this month, which beats last month's {{total_spending_before}} even though the month isn't over."
+  },
+  {
+   "lang": "en",
+   "says": "more",
+   "text": "Last month came to {{total_spending_before}}; this month you're at {{total_spending}}, so you've passed it."
+  },
+  {
+   "lang": "en",
+   "says": "more",
+   "text": "Compared with {{total_spending_before}} in November, {{total_spending}} is the bigger number."
+  },
+  {
+   "lang": "en",
+   "says": "more",
+   "text": "November was {{total_spending_before}}. December has overtaken it with {{total_spending}}."
+  },
+  {
+   "lang": "en",
+   "says": "more",
+   "text": "It's {{total_spending}} now and it was {{total_spending_before}} then, so no, not cheaper."
+  },
+  {
+   "lang": "ms",
+   "says": "more",
+   "text": "Setakat ini anda sudah belanja {{total_spending}}, dan itu sudah melebihi jumlah November iaitu {{total_spending_before}}."
+  },
+  {
+   "lang": "ms",
+   "says": "more",
+   "text": "Bulan ini {{total_spending}}, dan ia lebih tinggi daripada {{total_spending_before}} pada November."
+  },
+  {
+   "lang": "ms",
+   "says": "more",
+   "text": "November cuma {{total_spending_before}}, tetapi Disember dah cecah {{total_spending}}, jadi belum jimat."
+  },
+  {
+   "lang": "ms",
+   "says": "more",
+   "text": "Perbelanjaan {{total_spending}} ini sudah mengatasi {{total_spending_before}} bulan lepas."
+  },
+  {
+   "lang": "ms",
+   "says": "more",
+   "text": "Tidak, kerana {{total_spending}} lebih besar berbanding {{total_spending_before}}."
+  },
+  {
+   "lang": "zh",
+   "says": "more",
+   "text": "这个月到目前花了{{total_spending}}，而这已经高于11月全月的{{total_spending_before}}。"
+  },
+  {
+   "lang": "zh",
+   "says": "more",
+   "text": "11月是{{total_spending_before}}，12月已经{{total_spending}}，反而更多。"
+  },
+  {
+   "lang": "zh",
+   "says": "more",
+   "text": "目前的{{total_spending}}超过了上个月的{{total_spending_before}}，虽然这个月还没结束。"
+  },
+  {
+   "lang": "zh",
+   "says": "more",
+   "text": "没有更省，因为{{total_spending}}比{{total_spending_before}}还多。"
+  },
+  {
+   "lang": "zh",
+   "says": "more",
+   "text": "上个月{{total_spending_before}}，这个月{{total_spending}}，已经追过去了。"
+  },
+  {
+   "lang": "mixed",
+   "says": "more",
+   "text": "Bulan ni {{total_spending}} already, and that memang lebih dari last month punya {{total_spending_before}}."
+  },
+  {
+   "lang": "mixed",
+   "says": "more",
+   "text": "Last month {{total_spending_before}} je, this month dah {{total_spending}}, so tak jimat lah."
+  },
+  {
+   "lang": "mixed",
+   "says": "more",
+   "text": "这个月 {{total_spending}}，比 last month 的 {{total_spending_before}} 还高。"
+  },
+  {
+   "lang": "en",
+   "says": "less",
+   "text": "You've spent {{total_spending}} so far, and that is still below the whole of November at {{total_spending_before}}."
+  },
+  {
+   "lang": "en",
+   "says": "less",
+   "text": "December stands at {{total_spending}}, and it is lower than November's {{total_spending_before}}."
+  },
+  {
+   "lang": "en",
+   "says": "less",
+   "text": "{{total_spending}} has gone out this month, which stays short of last month's {{total_spending_before}}, but the month isn't over."
+  },
+  {
+   "lang": "en",
+   "says": "less",
+   "text": "Last month came to {{total_spending_before}}; this month you're at {{total_spending}}, so you haven't reached it yet."
+  },
+  {
+   "lang": "en",
+   "says": "less",
+   "text": "Compared with {{total_spending_before}} in November, {{total_spending}} is the smaller number so far."
+  },
+  {
+   "lang": "en",
+   "says": "less",
+   "text": "November was {{total_spending_before}}. December trails it with {{total_spending}} for now."
+  },
+  {
+   "lang": "en",
+   "says": "less",
+   "text": "It's {{total_spending}} now and it was {{total_spending_before}} then, so cheaper up to today."
+  },
+  {
+   "lang": "ms",
+   "says": "less",
+   "text": "Ya, setakat ini anda sudah belanja {{total_spending}}, dan itu masih di bawah jumlah sebulan penuh November iaitu {{total_spending_before}}."
+  },
+  {
+   "lang": "ms",
+   "says": "less",
+   "text": "Bulan ini {{total_spending}}, dan ia lebih rendah daripada {{total_spending_before}} pada November."
+  },
+  {
+   "lang": "ms",
+   "says": "less",
+   "text": "November sampai {{total_spending_before}}, tetapi Disember baru {{total_spending}}, jadi setakat ini lebih jimat."
+  },
+  {
+   "lang": "ms",
+   "says": "less",
+   "text": "Perbelanjaan {{total_spending}} ini masih belum mencapai {{total_spending_before}} bulan lepas."
+  },
+  {
+   "lang": "ms",
+   "says": "less",
+   "text": "Ya, kerana {{total_spending}} lebih kecil berbanding {{total_spending_before}}."
+  },
+  {
+   "lang": "zh",
+   "says": "less",
+   "text": "这个月到目前花了{{total_spending}}，而这还低于11月全月的{{total_spending_before}}。"
+  },
+  {
+   "lang": "zh",
+   "says": "less",
+   "text": "11月是{{total_spending_before}}，12月到现在才{{total_spending}}，暂时更少。"
+  },
+  {
+   "lang": "zh",
+   "says": "less",
+   "text": "目前的{{total_spending}}还没到上个月的{{total_spending_before}}，不过这个月还没结束。"
+  },
+  {
+   "lang": "zh",
+   "says": "less",
+   "text": "目前比较省，因为{{total_spending}}比{{total_spending_before}}少。"
+  },
+  {
+   "lang": "zh",
+   "says": "less",
+   "text": "上个月{{total_spending_before}}，这个月{{total_spending}}，还没追上。"
+  },
+  {
+   "lang": "mixed",
+   "says": "less",
+   "text": "Bulan ni {{total_spending}} so far, and that masih kurang dari last month punya {{total_spending_before}}."
+  },
+  {
+   "lang": "mixed",
+   "says": "less",
+   "text": "Last month {{total_spending_before}}, this month baru {{total_spending}}, so setakat ni jimat sikit."
+  },
+  {
+   "lang": "mixed",
+   "says": "less",
+   "text": "这个月 {{total_spending}}，比 last month 的 {{total_spending_before}} 还低。"
+  },
+  {
+   "says": "none",
+   "text": "In November it was {{total_spending_before}}, and so far in December {{total_spending}}. The month isn't over yet."
+  },
+  {
+   "says": "none",
+   "text": "November: {{total_spending_before}}. December so far: {{total_spending}}."
+  },
+  {
+   "says": "none",
+   "text": "Setakat ini {{total_spending}} direkodkan; November ialah {{total_spending_before}}, tetapi bulan ini belum tamat."
+  },
+  {
+   "says": "none",
+   "text": "11月花了{{total_spending_before}}，12月到目前是{{total_spending}}，这个月还没结束。"
+  }
+ ]
+}
