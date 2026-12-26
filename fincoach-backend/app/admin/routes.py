@@ -14,6 +14,7 @@ from starlette.datastructures import UploadFile as FormFile
 from supabase import ClientOptions, create_client
 
 from app import config
+from app.search_provider import configured_key
 from app.admin.documents import MAX_UPLOAD_BYTES, RevisionInput, build_revision_chunks, extract_document
 from app.admin.service import admin_read, admin_rpc, require_administrator
 from app.auth import AuthenticatedUser, require_authenticated_user
@@ -139,7 +140,7 @@ def dashboard(request: Request, user=Depends(administrator)):
     counts["suspended_accounts"] = admin_read(client.table("account_access").select("user_id", count="exact", head=True).eq("status", "suspended")).count or 0
     counts["failed_revisions"] = admin_read(client.table("knowledge_revisions").select("id", count="exact", head=True).eq("status", "failed")).count or 0
     return dict(counts=counts, components=getattr(request.app.state, "model_warmup", {"ocr": "unknown", "embeddings": "unknown"}),
-                providers={"llm_configured": bool(config.LLM_API_KEY or config.LLM_PRIMARY_API_KEY), "tavily_configured": bool(config.TAVILY_API_KEY)})
+                providers={"llm_configured": bool(config.LLM_API_KEY or config.LLM_PRIMARY_API_KEY), "tavily_configured": bool(configured_key())})
 
 
 @router.get("/audit")
@@ -198,13 +199,28 @@ def source_record(source_id: UUID):
     return row
 
 
+def rolled_back(source: dict) -> bool:
+    """Whether an administrator went back to an older version and has not moved on since.
+
+    Restoring leaves the newer text behind as the latest prepared version, so the
+    panel would offer that rejected text for publishing. Archiving decides nothing
+    about versions; saving, preparing or publishing one is a new decision.
+    """
+    if source["published_revision_id"] in (None, source["latest_revision_id"]):
+        return False
+    last = admin_read(get_supabase().table("admin_audit_logs").select("action").eq("target_type", "knowledge_source")
+                      .eq("target_id", str(source["id"])).neq("action", "knowledge.archive").order("id", desc=True).limit(1)).data
+    return bool(last) and last[0]["action"] == "knowledge.restore"
+
+
 @router.get("/knowledge/{source_id}")
 def knowledge_detail(source_id: UUID, user=Depends(administrator)):
     client = get_supabase()
     source = source_record(source_id)
     revisions = admin_read(client.table("knowledge_revisions").select("id,title,status,checked_at,created_at,chunk_count,error_message,file_path").eq("source_id", str(source_id)).order("created_at", desc=True).order("id", desc=True).limit(50)).data
     latest = admin_read(client.table("knowledge_revisions").select("*").eq("id", source["latest_revision_id"]).maybe_single()).data if source["latest_revision_id"] else None
-    return dict(source=source, revisions=revisions, latest=latest)
+    set_aside = bool(latest) and latest["status"] == "ready" and rolled_back(source)
+    return dict(source=source, revisions=revisions, latest=latest, rolled_back=set_aside)
 
 
 @router.post("/uploads")
@@ -296,7 +312,7 @@ class LinkInput(BaseModel):
 def import_link(body: LinkInput, user=Depends(administrator)):
     from app.admin.link_import import extract_link
     try:
-        return extract_link(body.url.strip(), config.TAVILY_API_KEY)
+        return extract_link(body.url.strip(), configured_key())
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     except RuntimeError as exc:
@@ -311,6 +327,11 @@ class KnowledgeAction(BaseModel):
 
 @router.post("/knowledge/{source_id}/actions")
 def knowledge_action(source_id: UUID, body: KnowledgeAction, user=Depends(administrator)):
+    if body.action == "publish":
+        # A page opened before the restore still shows Publish for the rejected text.
+        found = admin_read(get_supabase().table("knowledge_sources").select("id,published_revision_id,latest_revision_id").eq("id", str(source_id)).limit(1)).data
+        if found and rolled_back(found[0]):
+            raise HTTPException(409, "This record changed. Reload before continuing.")
     return admin_rpc("admin_knowledge_action", dict(p_actor=user.user_id, p_source=str(source_id), p_revision=str(body.revision_id) if body.revision_id else None,
                     p_action=body.action, p_expected=str(body.expected_revision_id) if body.expected_revision_id else None))
 

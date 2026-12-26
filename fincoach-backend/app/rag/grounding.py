@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+import logging
 from math import ceil
 import os
 import re
@@ -165,8 +166,101 @@ def _line_references(line: str) -> tuple[int, ...]:
     return tuple(int(item) for item in _SOURCE_MARKER.findall(line))
 
 
+# ---- One plain form for every way of writing a ringgit amount or a percentage ----
+#
+# The checks in this file read "RM75" and "20%". Before they look, these helpers
+# rewrite "75 ringgit", "MYR75", "75令吉", "RM5k", "20 peratus", "百分之二十" and
+# "12,5%" to that form, so the same checks cover them too. Only the checks see
+# this text; the reader sees the words as they were written.
+_NUMBER = r"(?:\d[\d.,\uff0e]*\d|\d)"
+_CHINESE_NUMBER = r"[零〇一二两兩三四五六七八九十百千万萬点點]+"
+_CHINESE_DIGITS = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CHINESE_UNITS = {"十": 10, "百": 100, "千": 1000}
+_TIMES = {"k": 1000, "ribu": 1000, "thousand": 1000, "千": 1000, "万": 10000, "萬": 10000, "juta": 1000000, "million": 1000000}
+_TIMES_WORD = r"(?:k\b|\s?(?:ribu|thousand|juta|million)\b|\s?[千万萬])"
+# "In 2026 RM850 was spent": the RM belongs to 850, not to 2026.
+_RINGGIT = r"(?:(?:malaysian\s+)?ringgits?\b|(?:MYR|RM)\b(?!\s?\d)|令吉|马币|馬幣|零吉|元|[块塊][钱錢]?)"
+_MONEY = re.compile(
+    rf"(?P<currency>RM|MYR)\s?(?P<sign>[-+\u2212]?)(?P<led>{_NUMBER})(?P<led_times>{_TIMES_WORD})?(?:\s?{_RINGGIT})?"
+    rf"|(?<![\d.,\uff0e])(?P<amount>{_NUMBER})(?P<times>{_TIMES_WORD})?\s?{_RINGGIT}"
+    # "很大一块", "最大的一块" and "餐饮这一块" are a part of something; one ringgit is "一块钱" or "一块五".
+    rf"|(?P<words>(?!一[块塊](?![钱錢半多零〇一二两兩三四五六七八九\d])){_CHINESE_NUMBER})\s?(?:令吉|马币|馬幣|零吉|元|[块塊][钱錢]?)",
+    re.IGNORECASE,
+)
+_PERCENT = re.compile(
+    rf"百分之\s?(?:(?P<led>{_NUMBER})|(?P<led_words>{_CHINESE_NUMBER}))"
+    rf"|(?<![\d.,\uff0e])(?P<number>[.\uff0e]?{_NUMBER})\s?"
+    r"(?:%|\uff05|per\s?cent|pct\b|peratus|[个個]?百分[点點]|சதவீத|சதவிகித)"
+    rf"|(?P<words>{_CHINESE_NUMBER})\s?(?:%|\uff05|[个個]?百分[点點])",
+    re.IGNORECASE,
+)
+_USUAL_NUMBER = re.compile(r"(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?", re.ASCII)
+# Stands for a figure that cannot be read with certainty: it never matches a record.
+_UNREADABLE = Decimal(10) ** 15
+
+
+def _written_number(written: str) -> Decimal:
+    """"1,234.5", "1.234,5", "12,5" and ".5" as the number they mean."""
+    text = written.replace("\uff0e", ".")
+    text = "0" + text if text.startswith(".") else text
+    marks = [mark for mark in text if mark in ".,"]
+    if len(set(marks)) == 2:
+        # Both marks: the last one is the decimal mark, the other groups thousands.
+        whole, decimals = text[:text.rfind(marks[-1])], text[text.rfind(marks[-1]) + 1:]
+        grouped = re.fullmatch(rf"\d{{1,3}}(?:\{marks[0]}\d{{3}})+", whole)
+        text = whole.replace(marks[0], "") + "." + decimals if grouped else ""
+    elif len(marks) > 1:
+        text = re.sub(r"[.,]", "", text) if re.fullmatch(r"[1-9]\d{0,2}(?:[.,]\d{3})+", text) else ""
+    elif marks == [","]:
+        # "1,200" is one thousand two hundred; "12,5" and "0,500" have a decimal comma.
+        text = text.replace(",", "" if re.fullmatch(r"[1-9]\d{0,2},\d{3}", text) else ".")
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        return _UNREADABLE
+
+
+def _chinese_number(words: str) -> Decimal:
+    """"二十" as 20, "十二点五" as 12.5 and "一千二百" as 1200."""
+    whole, _, decimals = words.replace("點", "点").partition("点")
+    total, section, digit = 0, 0, None
+    for character in whole:
+        if character in _CHINESE_DIGITS:
+            digit = (digit or 0) * 10 + _CHINESE_DIGITS[character]
+        elif character in _CHINESE_UNITS:
+            section += (1 if digit is None else digit) * _CHINESE_UNITS[character]
+            digit = None
+        else:  # 万
+            total, section, digit = (total + section + (digit or 0) or 1) * 10000, 0, None
+    if any(character not in _CHINESE_DIGITS for character in decimals):
+        return _UNREADABLE
+    fraction = "".join(str(_CHINESE_DIGITS[character]) for character in decimals)
+    return Decimal(f"{total + section + (digit or 0)}.{fraction or 0}")
+
+
+def _plain_figures(text: str) -> str:
+    """The text with every ringgit amount as "RM75" and every percentage as "20%"."""
+    def money(match: re.Match[str]) -> str:
+        times = str(match.group("led_times") or match.group("times") or "").strip().casefold()
+        if match.group("led") and not times and match.group("currency").upper() == "RM" and _USUAL_NUMBER.fullmatch(match.group("led")):
+            return match.group(0)  # already in the usual form
+        number = (_chinese_number(match.group("words")) if match.group("words")
+                  else _written_number(match.group("led") or match.group("amount")))
+        return f"RM{match.group('sign') or ''}{format(number * _TIMES.get(times, 1), 'f')}"
+
+    def percent(match: re.Match[str]) -> str:
+        words = match.group("led_words") or match.group("words")
+        number = _chinese_number(words) if words else _written_number(match.group("led") or match.group("number"))
+        # The checks need an edge before the number, which "存20%" does not have.
+        glued = match.start() > 0 and re.match(r"\w", match.string[match.start() - 1])
+        return f"{' ' if glued else ''}{format(number, 'f')}%"
+
+    return _PERCENT.sub(percent, _MONEY.sub(money, str(text or "")))
+
+
 def _numeric_values(text: str) -> set[str]:
     values: set[str] = set()
+    text = _plain_figures(text)
     for item in _NUMERIC_CLAIM.findall(text):
         raw = item.casefold().replace(",", "").replace("\u2212", "-").strip()
         unit = "number"
@@ -208,7 +302,7 @@ def _example_amount_values(text: str) -> set[str]:
     while an unlabeled number is still held to the supplied evidence.
     """
     values: set[str] = set()
-    source = str(text or "")
+    source = _plain_figures(text)
     for match in _NUMERIC_CLAIM.finditer(source):
         window = source[max(0, match.start() - _EXAMPLE_WINDOW):match.start()]
         cues = list(_EXAMPLE_CUE.finditer(window))
@@ -263,7 +357,7 @@ def normalise_and_validate_numeric_claims(content: str, evidence: str) -> str | 
     only when the exact amount is verified as Malaysian Ringgit in trusted evidence.
     """
     evidence_values = _numeric_values(evidence)
-    calculation_derived = _verify_calculation_claims(content, evidence_values)
+    calculation_derived = _verify_calculation_claims(_plain_figures(content), evidence_values)
     evidence_values = evidence_values | calculation_derived
 
     def replace_currency(match: re.Match[str]) -> str:
@@ -286,13 +380,14 @@ def normalise_and_validate_numeric_claims(content: str, evidence: str) -> str | 
         if match.group("currency") == "$"
     ):
         return None
-    for match in _NUMERIC_CLAIM.finditer(normalised):
+    plain = _plain_figures(normalised)
+    for match in _NUMERIC_CLAIM.finditer(plain):
         claim_values = _numeric_values(match.group(0))
         if claim_values.intersection(evidence_values):
             continue
         # An example exemption belongs to this occurrence, never every later
         # occurrence of the same number in the answer.
-        prefix = normalised[max(0, match.start() - _EXAMPLE_WINDOW):match.start()]
+        prefix = plain[max(0, match.start() - _EXAMPLE_WINDOW):match.start()]
         cues = list(_EXAMPLE_CUE.finditer(prefix))
         if cues and not _EXAMPLE_SENTENCE_BOUNDARY.search(prefix[cues[-1].end():]):
             continue
@@ -300,79 +395,36 @@ def normalise_and_validate_numeric_claims(content: str, evidence: str) -> str | 
     return normalised
 
 
-def recorded_money_claims_match_tools(content: str, tool_records: tuple | list) -> bool:
-    """Conservative field-aware backstop for provider-written recorded claims.
+def without_stated_amounts(content: str, stated_evidence: str) -> str:
+    """Text for the recorded-field check when the user stated amounts this turn.
 
-    This is not a semantic proof engine: ambiguous claims fail closed. A value
-    occurring in a different financial field is not supporting evidence.
+    Run after the numeric check has passed. The user's own amounts and verified
+    ``Calculation:`` lines are not claims about a recorded field, so they are
+    removed; every other amount still has to match its field.
     """
-    fields: dict[str, set[str]] = {}
+    text = _plain_figures(content)
+    stated = _numeric_values(stated_evidence)
+    allowed = stated | _verify_calculation_claims(text, stated | _numeric_values(text))
+    return _CURRENCY_AMOUNT.sub(
+        lambda match: "" if _numeric_values(match.group(0)).issubset(allowed) else match.group(0),
+        _CALCULATION_BLOCK.sub("", text),
+    )
 
-    def collect(value):
-        if isinstance(value, dict):
-            if value.get("status") not in (None, "ok"):
-                return
-            for key, item in value.items():
-                if isinstance(item, str) and item.upper().startswith("RM"):
-                    fields.setdefault(key, set()).update(_numeric_values(item))
-                elif isinstance(item, (dict, list)):
-                    collect(item)
-        elif isinstance(value, list):
-            for item in value:
-                collect(item)
 
-    for entry in tool_records:
-        if isinstance(entry, dict) and isinstance(entry.get("result"), dict) and entry["result"].get("status") == "ok":
-            collect(entry["result"])
-    # Split on sentence boundaries, not decimal points.
-    for sentence in re.split(r"(?<=[.!?])\s+|\n", content.replace("**", "")):
-        if not _CURRENCY_AMOUNT.search(sentence):
-            continue
-        if _EXAMPLE_CUE.search(sentence) and not re.search(r"\b(?:recorded|verified|your|my|anda|rekod)\b", sentence, re.I):
-            continue
-        cues = [
-            (r"\b(?:remaining|left|leav(?:e|es|ing)|baki)\b", ("remaining", "projected_remaining")),
-            (r"\b(?:allowance|elaun)\b", ("monthly_allowance",)),
-            (r"\b(?:spent|spending|expenses?|belanja|perbelanjaan)\b", ("expense_total", "recorded_spending", "recorded_expenses", "spent", "amount", "projected_month_spending")),
-            (r"\b(?:limit|had)\b", ("monthly_limit", "limit")),
-            (r"\b(?:income|pendapatan)\b", ("income", "monthly_allowance")),
-            (r"\b(?:target|sasaran|matlamat)\b", ("target_amount",)),
-            (r"\b(?:saved|savings|save|saveable|simpan)\b", ("current_amount", "projected_saveable", "projected_remaining")),
-            (r"\b(?:projected|estimated|predicted|forecast|anggaran)\b", ("projected_remaining", "projected_saveable", "projected_month_spending", "estimated_available_by_month_end")),
-            (r"\b(?:daily|per\s+day|sehari)\b", ("daily_spending_rate",)),
-        ]
-        matching = [(pattern, keys) for pattern, keys in cues if re.search(pattern, sentence, re.I)]
-        if len(matching) == 1:
-            allowed = set().union(*(fields.get(key, set()) for key in matching[0][1]))
-            if not _numeric_values(" ".join(m.group(0) for m in _CURRENCY_AMOUNT.finditer(sentence))).issubset(allowed):
-                return False
-        elif not matching and re.search(r"\b(?:recorded|verified|your|anda|rekod)\b", sentence, re.I):
-            # No reliable field binding: do not accept a recorded claim merely
-            # because its amount occurs in an unrelated tool field.
-            return False
-        elif len(matching) > 1:
-            # Several fields in one sentence: bind each amount to its nearest
-            # field cue on either side ("RM350.20 spent", "your RM600.00
-            # monthly limit"); a tie goes to the preceding cue. The amount must
-            # belong to that field, so a value from another field still fails.
-            for amount in _CURRENCY_AMOUNT.finditer(sentence):
-                candidates = []
-                for pattern, keys in matching:
-                    for cue in re.finditer(pattern, sentence, re.I):
-                        if cue.end() <= amount.start():
-                            distance, after = amount.start() - cue.end(), 0
-                        elif cue.start() >= amount.end():
-                            distance, after = cue.start() - amount.end(), 1
-                        else:
-                            distance, after = 0, 0
-                        candidates.append((distance, after, keys))
-                if not candidates:
-                    return False
-                keys = min(candidates, key=lambda item: (item[0], item[1]))[2]
-                allowed = set().union(*(fields.get(key, set()) for key in keys))
-                if not _numeric_values(amount.group(0)).issubset(allowed):
-                    return False
-    return True
+def recorded_money_claims_match_tools(content: str, tool_records: tuple | list, *, about: str | None = None) -> bool:
+    """Whether no sentence of provider text contradicts this turn's records.
+
+    A figure must be a recorded one, and nothing beside it may give it another
+    meaning, category or month. Wording alone is never a reason to refuse.
+    """
+    from app.rag.record_check import amounts_match_records
+
+    try:
+        return amounts_match_records(content, tool_records, about=about)
+    except Exception as error:
+        # A text this check cannot read is not verified; it must never end the reply.
+        logging.getLogger("uvicorn.error").warning("recorded_amount_check_failed %s", type(error).__name__)
+        return False
 
 
 def _support_tokens(text: str) -> set[str]:
@@ -657,15 +709,46 @@ def contains_specific_product_recommendation(content: str) -> bool:
     return False
 
 
-def safe_product_redirect() -> str:
+def safe_product_redirect(language: str | None = None) -> str:
     """A neutral, route-independent reply for product-selection requests.
 
     FinCoach explains how products work but never recommends or ranks a specific
     provider; this canned answer ships without calling a provider.
     """
+    code = (language or "en").lower().split("-")[0]
+    translations = {
+        "ms": ("FinCoach menerangkan cara produk kewangan berfungsi, tetapi tidak mengesyorkan atau menentukan kedudukan penyedia, bank, e-dompet, aplikasi, kad, dana, produk insurans atau pelaburan tertentu.",
+               "Bandingkan pilihan rasmi dengan menyemak senarai penyedia yang dibenarkan oleh Bank Negara Malaysia dan terma semasa yang diterbitkan oleh setiap penyedia sebelum membuat keputusan."),
+        "zh": ("FinCoach 可以解释金融产品的运作方式，但不会推荐特定的服务提供商、银行、电子钱包、应用、银行卡、基金、保险产品或投资，也不会为它们排名。",
+               "决定前，请查阅马来西亚国家银行公布的获准机构名单，并比较各机构公布的最新条款。"),
+        "ta": ("FinCoach நிதித் தயாரிப்புகள் எவ்வாறு செயல்படுகின்றன என்பதை விளக்குகிறது. குறிப்பிட்ட நிறுவனம், வங்கி, மின்னணுப் பணப்பை, செயலி, அட்டை, நிதி, காப்பீட்டுத் தயாரிப்பு அல்லது முதலீட்டை அது பரிந்துரைப்பதோ தரவரிசைப்படுத்துவதோ இல்லை.",
+               "முடிவு செய்வதற்கு முன், பேங்க் நெகாரா மலேசியாவின் அங்கீகரிக்கப்பட்ட நிறுவனங்களின் பட்டியலையும் ஒவ்வொரு நிறுவனமும் வெளியிட்டுள்ள தற்போதைய விதிமுறைகளையும் ஒப்பிடுங்கள்."),
+    }
+    if code in translations:
+        insight, action = translations[code]
+        return f"**Insight**\n{insight}\n**Recommended action**\n{action}\n**Educational guidance**\n{DISCLAIMER}"
     return f"""**Insight**
 FinCoach explains how financial products work but does not recommend or rank a specific provider, bank, e-wallet, app, card, fund, insurance product, or investment.
 **Recommended action**
 Compare the official options yourself: check Bank Negara Malaysia's authorised lists and each provider's current published terms before deciding.
 **Educational guidance**
 {DISCLAIMER}"""
+
+
+def unchecked_advice_message(language: str | None = None) -> str:
+    """Shown when model-written advice was left out because its product check
+    could not finish (no verdict, a broken or contradictory one, or no time) and
+    there are no verified figures to show instead. It says what happened, unlike
+    the product redirect, which is for a confirmed recommendation.
+    """
+    code = (language or "en").lower().split("-")[0]
+    messages = {
+        "en": "I couldn't double-check this advice right now, so I've left it out. "
+              "Please try asking again in a moment.",
+        "ms": "Saya tidak dapat menyemak semula nasihat ini buat masa ini, jadi saya tidak "
+              "memaparkannya. Sila cuba tanya sekali lagi sebentar lagi.",
+        "zh": "我暂时无法再次核对这条建议，所以没有显示它。请稍后再问一次。",
+        "ta": "இந்த ஆலோசனையை இப்போது மீண்டும் சரிபார்க்க முடியவில்லை, அதனால் அதைக் "
+              "காட்டவில்லை. சிறிது நேரம் கழித்து மீண்டும் கேட்டுப் பாருங்கள்.",
+    }
+    return messages.get(code, messages["en"])

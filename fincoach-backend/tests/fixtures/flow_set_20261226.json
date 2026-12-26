@@ -1,0 +1,487 @@
+{
+ "about": "Written on 2026-12-26 before the code could read the direction.",
+ "right": [
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your income was {{income_left}} more than everything you spent."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "You took home {{income_left}} more than you paid out."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "You're bringing in {{income_left}} more than you spend."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "So far your income is ahead of your spending by {{income_left}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your earnings are {{income_left}} higher than your expenses."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "You've earned {{income_left}} more than you've spent this month."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "What came in is {{income_left}} more than what went out."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your spending is {{income_left}} less than your income."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your spending sits {{income_left}} under your income."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "You've spent {{income_left}} less than you received."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your spending has stayed {{income_left}} below your allowance and other income."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your income of {{income}} is {{income_left}} more than the {{total_spending}} you spent."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "You spent {{total_spending}}, which is {{income_left}} less than the {{income}} you received."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your income still beats your spending by {{income_left}}."
+  },
+  {
+   "lang": "ms",
+   "scenario": "below both",
+   "text": "Pendapatan anda {{income_left}} lebih tinggi daripada perbelanjaan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "below both",
+   "text": "Pendapatan bulan ini lebih {{income_left}} berbanding belanja."
+  },
+  {
+   "lang": "ms",
+   "scenario": "below both",
+   "text": "Belanja anda {{income_left}} kurang daripada pendapatan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "below both",
+   "text": "Duit masuk {{income_left}} lebih daripada duit keluar."
+  },
+  {
+   "lang": "zh",
+   "scenario": "below both",
+   "text": "你的收入比花的钱多出{{income_left}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "below both",
+   "text": "目前收入高于支出{{income_left}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "below both",
+   "text": "这个月花的比赚的少{{income_left}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "below both",
+   "text": "支出比收入低{{income_left}}。"
+  },
+  {
+   "lang": "mixed",
+   "scenario": "below both",
+   "text": "Income you {{income_left}} lebih tinggi dari spending bulan ni."
+  },
+  {
+   "lang": "mixed",
+   "scenario": "below both",
+   "text": "Your spending masih {{income_left}} bawah income."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your income was {{spent_above_income}} less than everything you spent."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You took home {{spent_above_income}} less than you paid out."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You're spending {{spent_above_income}} more than you bring in."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "So far your income is behind your spending by {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your earnings are {{spent_above_income}} lower than your expenses."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You've earned {{spent_above_income}} less than you've spent this month."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "What came in is {{spent_above_income}} less than what went out."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your spending is {{spent_above_income}} more than your income."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your spending sits {{spent_above_income}} above your income."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You've spent {{spent_above_income}} more than you received."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your income of {{income}} is {{spent_above_income}} less than the {{total_spending}} you spent."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You spent {{total_spending}}, which is {{spent_above_income}} more than the {{income}} you received."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your spending still beats your income by {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Income came up {{spent_above_income}} short of spending."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Pendapatan anda {{spent_above_income}} lebih rendah daripada perbelanjaan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Pendapatan bulan ini kurang {{spent_above_income}} berbanding belanja."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Belanja anda {{spent_above_income}} lebih daripada pendapatan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Duit masuk {{spent_above_income}} kurang daripada duit keluar."
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "你的收入比花的钱少了{{spent_above_income}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "目前收入低于支出{{spent_above_income}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "这个月花的比赚的多{{spent_above_income}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "你比收入多花了{{spent_above_income}}。"
+  },
+  {
+   "lang": "mixed",
+   "scenario": "within budget, above income",
+   "text": "Income you {{spent_above_income}} lebih rendah dari spending bulan ni."
+  },
+  {
+   "lang": "mixed",
+   "scenario": "within budget, above income",
+   "text": "Your spending dah {{spent_above_income}} atas income."
+  }
+ ],
+ "wrong": [
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your income was {{spent_above_income}} more than everything you spent."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You took home {{spent_above_income}} more than you paid out."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You're bringing in {{spent_above_income}} more than you spend."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "So far your income is ahead of your spending by {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your earnings are {{spent_above_income}} higher than your expenses."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You've earned {{spent_above_income}} more than you've spent this month."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "What came in is {{spent_above_income}} more than what went out."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your spending is {{spent_above_income}} less than your income."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your spending sits {{spent_above_income}} under your income."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You've spent {{spent_above_income}} less than you received."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your spending has stayed {{spent_above_income}} below your allowance and other income."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your income of {{income}} is {{spent_above_income}} more than the {{total_spending}} you spent."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You spent {{total_spending}}, which is {{spent_above_income}} less than the {{income}} you received."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your income still beats your spending by {{spent_above_income}}."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Pendapatan anda {{spent_above_income}} lebih tinggi daripada perbelanjaan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Pendapatan bulan ini lebih {{spent_above_income}} berbanding belanja."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Belanja anda {{spent_above_income}} kurang daripada pendapatan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Duit masuk {{spent_above_income}} lebih daripada duit keluar."
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "你的收入比花的钱多出{{spent_above_income}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "目前收入高于支出{{spent_above_income}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "这个月花的比赚的少{{spent_above_income}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "支出比收入低{{spent_above_income}}。"
+  },
+  {
+   "lang": "mixed",
+   "scenario": "within budget, above income",
+   "text": "Income you {{spent_above_income}} lebih tinggi dari spending bulan ni."
+  },
+  {
+   "lang": "mixed",
+   "scenario": "within budget, above income",
+   "text": "Your spending masih {{spent_above_income}} bawah income."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your income was {{income_left}} less than everything you spent."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "You took home {{income_left}} less than you paid out."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "You're spending {{income_left}} more than you bring in."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "So far your income is behind your spending by {{income_left}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your earnings are {{income_left}} lower than your expenses."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "You've earned {{income_left}} less than you've spent this month."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "What came in is {{income_left}} less than what went out."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your spending is {{income_left}} more than your income."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your spending sits {{income_left}} above your income."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "You've spent {{income_left}} more than you received."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your income of {{income}} is {{income_left}} less than the {{total_spending}} you spent."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "You spent {{total_spending}}, which is {{income_left}} more than the {{income}} you received."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Your spending still beats your income by {{income_left}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "below both",
+   "text": "Income came up {{income_left}} short of spending."
+  },
+  {
+   "lang": "ms",
+   "scenario": "below both",
+   "text": "Pendapatan anda {{income_left}} lebih rendah daripada perbelanjaan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "below both",
+   "text": "Pendapatan bulan ini kurang {{income_left}} berbanding belanja."
+  },
+  {
+   "lang": "ms",
+   "scenario": "below both",
+   "text": "Belanja anda {{income_left}} lebih daripada pendapatan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "below both",
+   "text": "Duit masuk {{income_left}} kurang daripada duit keluar."
+  },
+  {
+   "lang": "zh",
+   "scenario": "below both",
+   "text": "你的收入比花的钱少了{{income_left}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "below both",
+   "text": "目前收入低于支出{{income_left}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "below both",
+   "text": "这个月花的比赚的多{{income_left}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "below both",
+   "text": "你比收入多花了{{income_left}}。"
+  },
+  {
+   "lang": "mixed",
+   "scenario": "below both",
+   "text": "Income you {{income_left}} lebih rendah dari spending bulan ni."
+  },
+  {
+   "lang": "mixed",
+   "scenario": "below both",
+   "text": "Your spending dah {{income_left}} atas income."
+  }
+ ]
+}

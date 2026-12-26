@@ -1,0 +1,448 @@
+{
+ "about": "Real AI replies to ten \"why\" questions about a made-up student (tests/made_up_students.py), asked once each on 2026-12-26 with the code of 2026-12-25. shown_before says whether the user saw the explanation then.",
+ "answers": [
+  {
+   "n": 1,
+   "question": "Why is my spending so high this month?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_spending_summary",
+     "period": {
+      "kind": "this_month",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "Your spending for 2026-12-01 to 2026-12-31 totals RM1,252.00 across 27 expenses. The largest categories are Food at RM353.20 and Rent at RM350.00, followed by Others at RM174.90 and Transport at RM166.50. Entertainment at RM142.90 and Education at RM64.50 make up the rest.",
+   "shown_before": true
+  },
+  {
+   "n": 2,
+   "question": "Why did I spend more than last month?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_period_comparison",
+     "period": {
+      "kind": "months",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": [
+       "2026-11",
+       "2026-12"
+      ]
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "comparison",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "Your spending was RM758.40 in November 2026 and RM1,252.00 in December 2026. December's figure is marked incomplete, with records only through 2026-12-26, so the comparison change is withheld. The verified result doesn't break spending down by category, so it can't show what caused the increase.",
+   "shown_before": false
+  },
+  {
+   "n": 3,
+   "question": "Why am I over my budget?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_budget_status",
+     "period": {
+      "kind": "default",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "You're over budget because recorded spending for 2026-12-01 is RM1,252.00 against a monthly limit of RM1,100.00, leaving you at -RM152.00. All three tracked categories are also over their limits: Food at RM353.20 against RM300.00 (-RM53.20), Transport at RM166.50 against RM150.00 (-RM16.50), and Entertainment at RM142.90 against RM100.00 (-RM42.90).",
+   "shown_before": false
+  },
+  {
+   "n": 4,
+   "question": "Why is my food spending so high?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_spending_summary",
+     "period": {
+      "kind": "default",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "named",
+      "name": "food",
+      "built_in": "Food"
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "Your food spending for 2026-12-01 to 2026-12-31 totals RM353.20 across 13 expenses. That RM353.20 is the entire recorded expense total for the period, and Food is the only category listed.",
+   "shown_before": true
+  },
+  {
+   "n": 5,
+   "question": "Why can't I save more this month?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "predict_savings",
+     "period": {
+      "kind": "this_month",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "advice",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "You can't save more this month because your recorded spending is already above your income, by {{overspent_so_far}}. So far you've recorded {{recorded_spending}} against {{income}} from {{records_from}} to {{records_to}}, and if this pace continues the whole month would come to {{projected_spending}}, leaving a shortfall of {{estimated_shortfall}}. The biggest pulls are Food at {{food_spending}} and Rent at {{rent_spending}}, so trimming those two is where extra room would come from.",
+   "shown_before": true
+  },
+  {
+   "n": 6,
+   "question": "Why is my laptop goal still so far?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_savings_goals",
+     "period": {
+      "kind": "default",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": "laptop",
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "Your Laptop goal has a target of RM2500.00, and you've saved RM600.00 so far. The deadline is 2027-06-30, so the gap reflects how much of the target is still outstanding.",
+   "shown_before": false
+  },
+  {
+   "n": 7,
+   "question": "Kenapa duit saya cepat habis bulan ini?",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_spending_summary",
+     "period": {
+      "kind": "this_month",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "ms",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "Untuk tempoh 2026-12-01 hingga 2026-12-31, jumlah perbelanjaan anda ialah RM1,252.00 melibatkan 27 transaksi. Kategori terbesar ialah Food (RM353.20) dan Rent (RM350.00), diikuti Others (RM174.90), Transport (RM166.50), Entertainment (RM142.90) dan Education (RM64.50). Jadi duit cepat habis kerana perbelanjaan tertumpu pada makanan dan sewa, dengan perbelanjaan lain yang bertaburan dalam beberapa kategori.",
+   "shown_before": true
+  },
+  {
+   "n": 8,
+   "question": "为什么我这个月花这么多钱？",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_spending_summary",
+     "period": {
+      "kind": "this_month",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "zh",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "根据已验证的记录，你在2026年12月1日至12月31日期间共支出RM1,252.00，共27笔。其中餐饮RM353.20和房租RM350.00是最大的两项，其余为其他RM174.90、交通RM166.50、娱乐RM142.90和教育RM64.50。",
+   "shown_before": true
+  },
+  {
+   "n": 9,
+   "question": "why my transport so high ah this month",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_spending_summary",
+     "period": {
+      "kind": "this_month",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "named",
+      "name": "transport",
+      "built_in": "Transport"
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "Your Transport spending for 2026-12-01 to 2026-12-31 totals RM166.50 across 7 expenses. That RM166.50 is the full expense total for the period, so Transport is the only category recorded.",
+   "shown_before": false
+  },
+  {
+   "n": 10,
+   "question": "Explain my money situation this month",
+   "reading": {
+    "route": "personal_finance",
+    "relation": "new",
+    "read": {
+     "operation": "get_financial_overview",
+     "period": {
+      "kind": "this_month",
+      "month": null,
+      "start": null,
+      "end": null,
+      "months": []
+     },
+     "category": {
+      "decision": "none",
+      "name": null,
+      "built_in": null
+     },
+     "merchant": null,
+     "amount": null,
+     "transaction_type": null,
+     "result_mode": "list",
+     "limit": 20,
+     "goal_name": null,
+     "compare_previous_period": false,
+     "metric": "spending",
+     "baseline": null,
+     "profile_fields": []
+    },
+    "public": null,
+    "response_language": "en",
+    "requested_output": "summary",
+    "clarification": null,
+    "unsupported_reason": null,
+    "actions": [],
+    "product_pick": false,
+    "goal": "explain",
+    "amounts": []
+   },
+   "ai_text": "This month you spent RM1,252.00 across 27 expenses, which is over your RM1,100.00 monthly limit, leaving you at -RM152.00. You also exceeded three category limits: Food at RM353.20 against RM300.00, Transport at RM166.50 against RM150.00, and Entertainment at RM142.90 against RM100.00. Your Laptop goal stands at RM600.00 toward a RM2,500.00 target, with no reminders due in the 2026-12-26 to 2027-01-02 period.",
+   "shown_before": false
+  }
+ ]
+}

@@ -453,8 +453,7 @@ SAVE_TARGET = {"route": "combined", "relation": "new", "goal": "plan",
                "public": {"topic": "saving for a laptop", "subject_domain": "finance", "stated_amount": "3000"},
                "response_language": "en", "requested_output": "advice"}
 SAVE_PRICE_DROPPED = {**SAVE_PRICE_ON_READ, "read": {"operation": "predict_savings", "category": {"decision": "none"}}}
-ASK_RM3000 = ("Is RM3,000 a price or savings target you are planning for, or should I look for transactions "
-              "of RM3,000? Please tell me which.")
+ASK_RM3000 = intent._AMOUNT_MEANING_MESSAGES["en"].format(amount="3,000")
 
 
 def test_reviewer_repro_misplaced_laptop_price_is_re_read_and_kept_as_the_target():
@@ -695,13 +694,18 @@ def test_listed_budget_is_never_moved():
     assert result.proposal is None and "RM1,500" in result.failure_message
 
 
-def test_listed_target_without_a_public_plan_is_re_read():
-    result = _interpret(SAVE_QUESTION, [], SAVE_NO_PUBLIC_LISTED, SAVE_TARGET_LISTED)
-    assert len(_interpret.inputs) == 2 and result.proposal.public.stated_amount == "3000"
+def test_listed_target_on_a_records_only_reading_is_accepted():
+    # Approved 2026-10-31: a typed target with a compatible records read needs
+    # no research part ("i want reach rm10000" was asked to clarify every time).
+    result = _interpret(SAVE_QUESTION, [], SAVE_NO_PUBLIC_LISTED)
+    assert len(_interpret.inputs) == 1 and result.failure is None
+    assert result.proposal.public is None and service._listed_target(result.proposal) == "3000"
 
 
-def test_re_read_that_still_omits_the_listed_price_asks_instead():
-    result = _interpret(SAVE_QUESTION, [], SAVE_NO_PUBLIC_LISTED, SAVE_PRICE_DROPPED)
+def test_target_with_an_incompatible_records_read_is_re_read_and_never_dropped():
+    spending = {**SAVE_NO_PUBLIC_LISTED, "read": {"operation": "get_spending_summary", "category": {"decision": "none"}}}
+    dropped = {**spending, "amounts": []}
+    result = _interpret(SAVE_QUESTION, [], spending, dropped)
     assert result.proposal is None and result.failure_message == ASK_RM3000
 
 
@@ -711,10 +715,23 @@ def test_records_read_with_a_public_plan_is_the_combined_route():
     assert result.failure is None and result.proposal.route == "combined"
 
 
+def test_a_goal_named_on_a_savings_estimate_needs_no_second_reading():
+    # Live rejection: "This operation cannot filter a goal" (goal_name='laptop' on predict_savings). The estimate
+    # is for the whole month, so the name changes nothing: it is dropped, and the target and every part stay.
+    named = {"operation": "predict_savings", "category": {"decision": "none"}, "goal_name": "laptop"}
+    for question, reading in ((SAVE_QUESTION, SAVE_TARGET_LISTED), (LAPTOP_QUESTION, LAPTOP_TARGET_LISTED)):
+        result = _interpret(question, [], {**reading, "read": named})
+        assert len(_interpret.inputs) == 1 and result.failure is None
+        assert result.proposal.read.goal_name is None and result.proposal.public.stated_amount == "3000"
+        assert [part.domain for part in result.proposal.public.parts] == [part["domain"] for part in reading["public"]["parts"]]
+
+
+# A read that cannot look up a goal: here the name still breaks a rule, and the reading is repaired once.
+GOAL_ON_A_BUDGET_READ = {"operation": "get_budget_status", "category": {"decision": "none"}, "goal_name": "laptop"}
+
+
 def test_misplaced_goal_filter_is_re_read_on_the_primary_provider():
-    # Live rejection: "This operation cannot filter a goal" (goal_name='laptop' on predict_savings).
-    goal_filter = {**SAVE_TARGET_LISTED, "read": {"operation": "predict_savings", "category": {"decision": "none"},
-                                                  "goal_name": "laptop"}}
+    goal_filter = {**SAVE_TARGET_LISTED, "read": GOAL_ON_A_BUDGET_READ}
     prompts, outputs = [], iter([goal_filter, SAVE_TARGET_LISTED])
 
     def generate(prompt, *, validate, **kwargs):
@@ -728,23 +745,20 @@ def test_misplaced_goal_filter_is_re_read_on_the_primary_provider():
 
 
 def test_goal_filter_repair_must_keep_the_listed_target():
-    goal_filter = {**SAVE_TARGET_LISTED, "read": {"operation": "predict_savings", "category": {"decision": "none"},
-                                                  "goal_name": "laptop"}}
+    goal_filter = {**SAVE_TARGET_LISTED, "read": GOAL_ON_A_BUDGET_READ}
     as_budget = {**SAVE_TARGET_LISTED, "amounts": [{"amount": "3000", "role": "budget"}]}
     result = _interpret(SAVE_QUESTION, [], goal_filter, as_budget)
     assert result.proposal is None and result.failure_message == ASK_RM3000
 
 
 def test_goal_filter_repair_must_keep_the_non_finance_part():
-    goal_filter = {**LAPTOP_TARGET_LISTED, "read": {"operation": "predict_savings", "category": {"decision": "none"},
-                                                    "goal_name": "laptop"}}
+    goal_filter = {**LAPTOP_TARGET_LISTED, "read": GOAL_ON_A_BUDGET_READ}
     result = _interpret(LAPTOP_QUESTION, [], goal_filter, SAVE_TARGET_LISTED)
     assert result.proposal is None and result.failure_message == SPLIT
 
 
 def test_unrepairable_rule_without_amounts_keeps_the_existing_outcome():
-    goal_filter = {**SAVE_TARGET, "public": None, "route": "personal_finance",
-                   "read": {"operation": "predict_savings", "category": {"decision": "none"}, "goal_name": "laptop"}}
+    goal_filter = {**SAVE_TARGET, "public": None, "route": "personal_finance", "read": GOAL_ON_A_BUDGET_READ}
     result = _interpret(SAVE_QUESTION, [], goal_filter, TimeoutError())
     assert result.failure == "interpretation_unavailable"
 
@@ -807,10 +821,13 @@ def test_complete_answer_from_the_service_states_the_target(monkeypatch):
     target = {"route": "financial_education", "relation": "new", "goal": "plan",
               "public": {"topic": "saving for a laptop", "subject_domain": "finance", "stated_amount": "3000"},
               "amounts": TARGET_3000}
-    _semantic(monkeypatch, target, "how should I save for a RM3000 laptop")
-    message = _send("how should I save for a RM3000 laptop")
-    assert message["content"].startswith("Your savings target: **RM3,000**.")
-    assert "50/30/20" not in message["content"] and "Set aside" in message["content"]
+    # Approved 2026-10-31: the target adds the savings-estimate read, so the
+    # answer gives the calculated plan from records and the researched tips.
+    svc = _records_service(monkeypatch, target, "how should I save for a RM3000 laptop")
+    content = svc.send_message("s", "m", "how should I save for a RM3000 laptop")["assistant_message"]["content"]
+    assert content.startswith("Your savings target: **RM3,000**.")
+    assert "monthly contribution" in content
+    assert "50/30/20" not in content and "Set aside" in content
 
 
 # Live readings (2026-10-25): message passing as the public topic, the laptop as the records plan.
@@ -829,10 +846,14 @@ def test_reviewer_live_shape_target_never_turns_message_passing_into_finance():
     assert service._non_finance(result.public_plan)  # the service turns web search off for it
 
 
-def test_target_beside_a_non_finance_topic_without_records_needs_its_parts():
+def test_target_beside_a_non_finance_topic_without_records_reads_the_savings_estimate():
+    # Approved 2026-10-31: the listed target adds the savings-estimate read, so
+    # the saving part is answered from records and the topic stays non-finance
+    # (published knowledge only, never web search) instead of asking to split.
     no_records = {**LIVE_TOPIC_AND_RECORDS, "route": "financial_education", "read": None}
-    result = _interpret(LAPTOP_QUESTION, [], no_records, TimeoutError())
-    assert result.proposal is None and result.failure_message == SPLIT
+    result = _interpret(LAPTOP_QUESTION, [], no_records)
+    assert result.failure is None and result.resolved.tool_name == "predict_savings"
+    assert result.public_plan.finance_scope == "non_finance" and service._non_finance(result.public_plan)
 
 
 # ---- The savings plan for a target comes from verified records ----------------------------
@@ -859,10 +880,13 @@ def test_target_plan_is_calculated_from_the_verified_savings_estimate():
     assert service._target_block("3000", plan, "en") == f"Your savings target: **RM3,000**.\n\n{facts}\n\n{PLAN_6}"
 
 
-def test_no_surplus_says_the_target_cannot_be_reached_from_current_capacity():
-    text, _ = service._target_plan("3000", _record(projected_remaining="-RM40.00", projected_saveable="RM0.00",
-                                                   projected_shortfall="RM40.00"), "en")
-    assert "no surplus to save this month, so the RM3,000 target cannot be reached" in text
+def test_no_surplus_gives_no_plan_and_no_fixed_sentence():
+    # A fixed sentence here was wrong for budget-based and other-month
+    # estimates: with no surplus the figures stand alone.
+    record = _record(projected_remaining="-RM40.00", projected_saveable="RM0.00", projected_shortfall="RM40.00")
+    text, facts = service._target_plan("3000", record, "en")
+    assert text == ""
+    assert service._target_block("3000", (text, facts), "en") == f"Your savings target: **RM3,000**.\n\n{facts}"
 
 
 def test_target_is_rounded_up_to_whole_contributions():
@@ -933,6 +957,15 @@ def _fail(*_args, **_kwargs):
 
 def _records_service(monkeypatch, payload, question):
     from test_category_interpretation_contract import StoredClient, stored_rows, USER_ID
+    import app.agent_tools as tools
+
+    class _FixedNow(tools.datetime):
+        # The in-memory records are dated around September/October 2026; pin
+        # the records tools' clock so the savings estimate keeps seeing them.
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 10, 25, 12, 0, tzinfo=tz)
+    monkeypatch.setattr(tools, "datetime", _FixedNow)
     _semantic(monkeypatch, payload, question)
     repository = MagicMock(user_id=USER_ID)
     repository.require_session.return_value = {"id": "s", "title": "Existing"}
@@ -948,7 +981,7 @@ def _all_providers_down(monkeypatch):
     for name in ("generate_structured_result", "generate_result", "generate_agent_result", "generate_fallback_result"):
         monkeypatch.setattr(service, name, _fail)
     monkeypatch.setattr(llm, "generate_result", _fail)
-    monkeypatch.setattr(answer, "generate_fallback_result", _fail)
+    monkeypatch.setattr(answer, "_generate_research_correction", _fail)
     monkeypatch.setattr(research_policy, "research_evidence",
                         lambda *a, **k: web.append(a) or ResearchOutcome([], False, "auth_error"))
     monkeypatch.setattr(research_policy, "extract_passages", lambda *a, **k: web.append(a) or {})

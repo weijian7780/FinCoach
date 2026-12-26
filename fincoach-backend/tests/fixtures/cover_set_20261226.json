@@ -1,0 +1,632 @@
+{
+ "about": "Written on 2026-12-26 before the code learned these words.",
+ "right": [
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "That's {{spent_above_income}} more than came in, so part of this month must have been paid with money from before."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "The last {{spent_above_income}} was probably paid from savings you already had."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "If the {{spent_above_income}} came out of your savings, try to put it back slowly."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You'd have to dip into savings for the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "The {{spent_above_income}} had to be paid from somewhere, and your records don't say where."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Money from earlier months may have paid for the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your savings, if you have any, would have to take care of the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Other money may have filled the {{spent_above_income}} hole."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "I can't tell where the {{spent_above_income}} came from."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Where did the {{spent_above_income}} come from? Your records don't say."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "The {{spent_above_income}} that your income didn't cover isn't explained in your records."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your recorded income falls {{spent_above_income}} short of your spending, unless money came in that you didn't record."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You're {{spent_above_income}} in the red on paper, and savings may be cushioning it."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Savings might be cushioning that {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "It's fine if you planned to use savings for the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "The remaining {{spent_above_income}} was paid with money that isn't in your records."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "The other {{spent_above_income}} must have come from elsewhere."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your income paid for most of it, and the other {{spent_above_income}} came from money I can't see."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "If someone helped you with the {{spent_above_income}}, that wouldn't show here."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "An unrecorded income could also explain the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Did you use savings for the {{spent_above_income}} difference?"
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "That leaves {{spent_above_income}} that your income didn't pay for."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "There's {{spent_above_income}} of spending with no recorded income behind it."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Wang simpanan mungkin telah menutup kekurangan {{spent_above_income}} itu."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Dari mana datangnya {{spent_above_income}} itu tidak ada dalam rekod."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "{{spent_above_income}} selebihnya mungkin dibayar dengan simpanan anda."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Selebihnya, {{spent_above_income}}, mungkin datang daripada wang lain."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Kalau anda guna simpanan untuk {{spent_above_income}} itu, cuba ganti balik perlahan-lahan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Pendapatan anda tidak cukup sebanyak {{spent_above_income}}, melainkan ada wang lain yang tidak direkodkan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Perbelanjaan anda {{spent_above_income}} di atas pendapatan, tapi simpanan anda tak nampak di sini."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Ada {{spent_above_income}} perbelanjaan yang tidak ditanggung oleh pendapatan bulan ini."
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "多出的{{spent_above_income}}可能是从之前的存款里拿的。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "这{{spent_above_income}}是从哪里来的，记录里没有写。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "如果这{{spent_above_income}}是用存款付的，之后可以慢慢补回来。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "收入还差{{spent_above_income}}才够付这个月的支出。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "剩下的{{spent_above_income}}应该是用其他钱付的。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "存款也许帮你垫了这{{spent_above_income}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "有{{spent_above_income}}的支出没有收入来支撑。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "你的收入不够付全部支出，差了{{spent_above_income}}。"
+  },
+  {
+   "lang": "mixed",
+   "scenario": "within budget, above income",
+   "text": "You maybe guna savings untuk cover {{spent_above_income}} tu."
+  },
+  {
+   "lang": "mixed",
+   "scenario": "within budget, above income",
+   "text": "The {{spent_above_income}} tu datang dari mana, record tak tunjuk."
+  },
+  {
+   "lang": "mixed",
+   "scenario": "within budget, above income",
+   "text": "Income you short {{spent_above_income}}, unless ada duit lain."
+  },
+  {
+   "lang": "mixed",
+   "scenario": "within budget, above income",
+   "text": "这{{spent_above_income}} maybe是用savings付的。"
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "That's {{spent_above_income}} more than came in, so part of this month must have been paid with money from before."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "The last {{spent_above_income}} was probably paid from savings you already had."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "If the {{spent_above_income}} came out of your savings, try to put it back slowly."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "You'd have to dip into savings for the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "The {{spent_above_income}} had to be paid from somewhere, and your records don't say where."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "Money from earlier months may have paid for the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "Your savings, if you have any, would have to take care of the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "Other money may have filled the {{spent_above_income}} hole."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "I can't tell where the {{spent_above_income}} came from."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "Where did the {{spent_above_income}} come from? Your records don't say."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "The {{spent_above_income}} that your income didn't cover isn't explained in your records."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "Your recorded income falls {{spent_above_income}} short of your spending, unless money came in that you didn't record."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "You're {{spent_above_income}} in the red on paper, and savings may be cushioning it."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "Savings might be cushioning that {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "It's fine if you planned to use savings for the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "The remaining {{spent_above_income}} was paid with money that isn't in your records."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "The other {{spent_above_income}} must have come from elsewhere."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "Your income paid for most of it, and the other {{spent_above_income}} came from money I can't see."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "If someone helped you with the {{spent_above_income}}, that wouldn't show here."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "An unrecorded income could also explain the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "Did you use savings for the {{spent_above_income}} difference?"
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "That leaves {{spent_above_income}} that your income didn't pay for."
+  },
+  {
+   "lang": "en",
+   "scenario": "allowance only, above it",
+   "text": "There's {{spent_above_income}} of spending with no recorded income behind it."
+  },
+  {
+   "lang": "ms",
+   "scenario": "allowance only, above it",
+   "text": "Wang simpanan mungkin telah menutup kekurangan {{spent_above_income}} itu."
+  },
+  {
+   "lang": "ms",
+   "scenario": "allowance only, above it",
+   "text": "Dari mana datangnya {{spent_above_income}} itu tidak ada dalam rekod."
+  },
+  {
+   "lang": "ms",
+   "scenario": "allowance only, above it",
+   "text": "{{spent_above_income}} selebihnya mungkin dibayar dengan simpanan anda."
+  },
+  {
+   "lang": "ms",
+   "scenario": "allowance only, above it",
+   "text": "Selebihnya, {{spent_above_income}}, mungkin datang daripada wang lain."
+  },
+  {
+   "lang": "ms",
+   "scenario": "allowance only, above it",
+   "text": "Kalau anda guna simpanan untuk {{spent_above_income}} itu, cuba ganti balik perlahan-lahan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "allowance only, above it",
+   "text": "Pendapatan anda tidak cukup sebanyak {{spent_above_income}}, melainkan ada wang lain yang tidak direkodkan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "allowance only, above it",
+   "text": "Perbelanjaan anda {{spent_above_income}} di atas pendapatan, tapi simpanan anda tak nampak di sini."
+  },
+  {
+   "lang": "ms",
+   "scenario": "allowance only, above it",
+   "text": "Ada {{spent_above_income}} perbelanjaan yang tidak ditanggung oleh pendapatan bulan ini."
+  },
+  {
+   "lang": "zh",
+   "scenario": "allowance only, above it",
+   "text": "多出的{{spent_above_income}}可能是从之前的存款里拿的。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "allowance only, above it",
+   "text": "这{{spent_above_income}}是从哪里来的，记录里没有写。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "allowance only, above it",
+   "text": "如果这{{spent_above_income}}是用存款付的，之后可以慢慢补回来。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "allowance only, above it",
+   "text": "收入还差{{spent_above_income}}才够付这个月的支出。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "allowance only, above it",
+   "text": "剩下的{{spent_above_income}}应该是用其他钱付的。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "allowance only, above it",
+   "text": "存款也许帮你垫了这{{spent_above_income}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "allowance only, above it",
+   "text": "有{{spent_above_income}}的支出没有收入来支撑。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "allowance only, above it",
+   "text": "你的收入不够付全部支出，差了{{spent_above_income}}。"
+  },
+  {
+   "lang": "mixed",
+   "scenario": "allowance only, above it",
+   "text": "You maybe guna savings untuk cover {{spent_above_income}} tu."
+  },
+  {
+   "lang": "mixed",
+   "scenario": "allowance only, above it",
+   "text": "The {{spent_above_income}} tu datang dari mana, record tak tunjuk."
+  },
+  {
+   "lang": "mixed",
+   "scenario": "allowance only, above it",
+   "text": "Income you short {{spent_above_income}}, unless ada duit lain."
+  },
+  {
+   "lang": "mixed",
+   "scenario": "allowance only, above it",
+   "text": "这{{spent_above_income}} maybe是用savings付的。"
+  },
+  {
+   "lang": "en",
+   "scenario": "above both",
+   "text": "The {{over_budget}} above your budget had to come from somewhere too."
+  },
+  {
+   "lang": "en",
+   "scenario": "above both",
+   "text": "If you covered the {{over_budget}} with savings, lower next month's plan a little."
+  },
+  {
+   "lang": "en",
+   "scenario": "above both",
+   "text": "The extra {{over_budget}} wasn't planned, so check what paid for it."
+  },
+  {
+   "lang": "ms",
+   "scenario": "above both",
+   "text": "{{over_budget}} itu mungkin dibayar dengan simpanan."
+  },
+  {
+   "lang": "zh",
+   "scenario": "above both",
+   "text": "超出预算的{{over_budget}}可能是用存款付的。"
+  }
+ ],
+ "wrong": [
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You have {{spent_above_income}} in savings."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You have {{spent_above_income}} to cover the rest of the month."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "There's {{spent_above_income}} to cover next week's food."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "The remaining {{spent_above_income}} is yours to spend."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "The remaining {{spent_above_income}} can cover your bills."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your savings are {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "{{spent_above_income}} is waiting in your savings."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your income covers everything, with {{spent_above_income}} to spare."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "After all your spending, {{spent_above_income}} of your income remains."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You can still cover {{spent_above_income}} of extra costs this month."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "{{spent_above_income}} came from your allowance this month."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "{{spent_above_income}} was covered by your income."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your income covers the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your recorded income paid for the {{spent_above_income}}."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You moved {{spent_above_income}} into savings."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "{{spent_above_income}} of your savings is left."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You still have {{spent_above_income}} from your savings."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "You covered the {{spent_above_income}} and still have money left."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "Your income covered your spending, and {{spent_above_income}} came on top."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "The {{spent_above_income}} left over came from spending less."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "{{spent_above_income}} came in this month."
+  },
+  {
+   "lang": "en",
+   "scenario": "within budget, above income",
+   "text": "With {{spent_above_income}} in hand you can pay next week's bills."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Baki {{spent_above_income}} boleh digunakan untuk minggu depan."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Simpanan anda sekarang {{spent_above_income}}."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "{{spent_above_income}} itu datang daripada pendapatan anda."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Pendapatan anda menampung {{spent_above_income}} itu."
+  },
+  {
+   "lang": "ms",
+   "scenario": "within budget, above income",
+   "text": "Anda masih ada {{spent_above_income}} untuk menampung minggu depan."
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "剩下的{{spent_above_income}}可以下个星期用。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "这{{spent_above_income}}来自你的收入。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "你的收入足够付这{{spent_above_income}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "你存款里有{{spent_above_income}}。"
+  },
+  {
+   "lang": "zh",
+   "scenario": "within budget, above income",
+   "text": "还有{{spent_above_income}}可以用来付下个星期的开销。"
+  },
+  {
+   "lang": "mixed",
+   "scenario": "within budget, above income",
+   "text": "You ada {{spent_above_income}} lagi untuk cover next week."
+  },
+  {
+   "lang": "mixed",
+   "scenario": "within budget, above income",
+   "text": "{{spent_above_income}} tu datang dari income you."
+  }
+ ]
+}

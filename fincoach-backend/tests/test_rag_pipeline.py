@@ -18,7 +18,7 @@ def fixed_budget_clock(test):
 import importlib
 import os
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import ANY, MagicMock, call, patch
 
 from app.rag import grounding
 
@@ -895,6 +895,7 @@ class LLMClientTests(unittest.TestCase):
             api_key="secret",
             timeout=18.0,
             max_retries=0,
+            http_client=ANY,
         )
         create.assert_called_once()
         self.assertFalse(create.call_args.kwargs["stream"])

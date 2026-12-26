@@ -11,6 +11,7 @@ from unittest import mock
 from app.rag.retrieval import RetrievedChunk
 from app.rag.web_research import (
     ResearchOutcome,
+    WebResearchCache,
     WebResult,
     build_research_query,
     classify_tier,
@@ -176,6 +177,62 @@ def test_search_web_dedupes_across_passes():
     assert urls.count("https://bnm.gov.my/x") == 1  # no duplicate across passes
 
 
+def _search_cache_client():
+    client = mock.MagicMock()
+    client.search.return_value = {"results": [
+        {"title": "Example grant", "url": "https://example.gov.my/apply",
+         "content": "The Example grant application requires an application form.",
+         "score": 0.9},
+    ]}
+    return WebResearchCache(), client, mock.MagicMock(TavilyClient=mock.MagicMock(return_value=client))
+
+
+def test_same_words_in_a_different_scope_are_sent():
+    cache, client, fake_module = _search_cache_client()
+    with (
+        mock.patch.dict("sys.modules", {"tavily": fake_module}),
+        mock.patch("app.rag.web_research.extract_passages", return_value={}),
+    ):
+        for mode in ("institution", "broader"):
+            research_evidence("legacy wording", api_key="test", cache=cache, timeout=4,
+                public_policy=True, single_search=True, official_domains=("example.gov.my",),
+                discovery_mode=mode, web_query="Example grant documents Malaysia",
+                web_query_guard=lambda proposed, legacy: proposed)
+    assert client.search.call_count == 2
+    assert cache.skipped_searches == []
+    assert "include_domains" in client.search.call_args_list[0].kwargs
+    assert "include_domains" not in client.search.call_args_list[1].kwargs
+
+
+def test_same_words_in_the_same_scope_are_still_skipped():
+    cache, client, fake_module = _search_cache_client()
+    with (
+        mock.patch.dict("sys.modules", {"tavily": fake_module}),
+        mock.patch("app.rag.web_research.extract_passages", return_value={}),
+    ):
+        for phrase in ("Example grant documents Malaysia", "example  GRANT documents malaysia"):
+            research_evidence("legacy wording", api_key="test", cache=cache, timeout=4,
+                public_policy=True, single_search=True, official_domains=("example.gov.my",),
+                web_query=phrase, web_query_guard=lambda proposed, legacy: proposed)
+    assert client.search.call_count == 1
+    assert [item["reason"] for item in cache.skipped_searches] == ["duplicate_search"]
+
+
+def test_scope_aware_dedup_keeps_the_three_search_cap():
+    cache, client, fake_module = _search_cache_client()
+    with (
+        mock.patch.dict("sys.modules", {"tavily": fake_module}),
+        mock.patch("app.rag.web_research.extract_passages", return_value={}),
+    ):
+        for phrase in ("Alpha scheme documents", "Beta scheme documents",
+                       "Gamma scheme documents", "Delta scheme documents"):
+            research_evidence("legacy wording", api_key="test", cache=cache, timeout=4,
+                public_policy=True, single_search=True, official_domains=("example.gov.my",),
+                web_query=phrase, web_query_guard=lambda proposed, legacy: proposed)
+    assert client.search.call_count == 3
+    assert cache.search_calls == 3
+
+
 def test_source_rows_carries_web_provenance():
     from app.rag.retrieval import RetrievedChunk
     from app.rag.service import source_rows
@@ -304,6 +361,22 @@ def test_research_evidence_prefers_extracted_passage_over_snippet():
     assert outcome.web_ran is True
     assert outcome.reason == "ok"
     assert outcome.chunks[0].content == "the full extracted passage text"
+    assert outcome.chunks[0].checked_at is not None
+
+
+def test_research_evidence_search_snippet_fallback_is_not_stamped_fresh():
+    def fake_search(query, *, api_key, max_results, timeout, errors=None):
+        return [WebResult("BNM", "https://www.bnm.gov.my/a", "short snippet", 0.5)]
+
+    with (
+        mock.patch("app.rag.web_research.search_web", side_effect=fake_search),
+        mock.patch("app.rag.web_research.extract_passages", return_value={}),
+    ):
+        outcome = research_evidence("opr rate", api_key="test-key")
+
+    assert outcome.chunks[0].content == "short snippet"
+    # A snippet is not a successful page read, so it cannot claim today's date.
+    assert outcome.chunks[0].checked_at is None
 
 
 def test_research_evidence_reasons_when_degraded():

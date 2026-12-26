@@ -156,7 +156,7 @@ def test_late_initial_explanation_keeps_five_seconds_for_verification():
           patch.object(service, "recover_research_answer")):
         service._research_explanation_result(plan=policy.QuestionPlan("application", False, True, "current"),
             decision=decision, budget=CoachRequestBudget(0), question="How do I apply?")
-        assert generate.call_args is None  # G=20 plus V=8 cannot fit 20 remaining seconds.
+        assert generate.call_args is None  # The writer plus measured checker allowance cannot fit.
 
 
 def test_early_source_completion_gives_primary_a_larger_explanation_window():
@@ -172,7 +172,7 @@ def test_early_source_completion_gives_primary_a_larger_explanation_window():
         service._research_explanation_result(plan=policy.QuestionPlan("benefit", False, True, "current"),
             decision=decision, budget=CoachRequestBudget(0), question="How do I apply?")
         stage = generate.call_args.kwargs["budget"]
-        assert stage.started_at == 0 and stage.remaining_seconds() == 20
+        assert stage.started_at == 0 and stage.remaining_seconds() == 28
 
 
 def test_public_discovery_is_not_biased_to_unrelated_finance_hosts():
@@ -264,7 +264,7 @@ def test_late_initial_draft_uses_remaining_time_for_verification():
     with (patch.object(llm, "COACH_REQUEST_DEADLINE_SECONDS", 60),
           patch.object(llm, "monotonic", return_value=52),
           patch.object(module, "check_research_draft", side_effect=checking),
-          patch.object(module, "generate_fallback_result") as rewrite):
+          patch.object(module, "_generate_research_correction") as rewrite):
         result = module.recover_research_answer(plan=policy.QuestionPlan("application", False, True, "current"),
             decision=decision, draft=draft, budget=CoachRequestBudget(0), public_question="How do I apply?")
     assert result.mode == "research_explanation"

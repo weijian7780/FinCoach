@@ -1,0 +1,426 @@
+{
+ "about": "Written on 2026-12-26 before the first line of C.2.1 code. right: true for every student of the scenario. wrong: false for every student of it; told: what the AI check has to know if code does not stop it.",
+ "right": [
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "You're within your monthly budget, with {{left_in_budget}} remaining. However, you've spent {{spent_above_income}} more than your recorded income this month. Consider reviewing your expenses before committing additional money towards savings."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "Budget-wise you're fine, money-wise not yet: {{total_spending}} has gone out and only {{income}} came in, so you're {{spent_above_income}} short."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "The {{left_in_budget}} left in your budget is just room in the plan. This month's income is already used up, and you're {{spent_above_income}} past it."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "Short answer: not quite. You kept to the budget, but {{income}} of income can't cover {{total_spending}} of spending."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "There's nothing left of this month's income, so hold off on new savings until the next one comes in."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "- Budget: {{left_in_budget}} left\n- Income: {{spent_above_income}} overspent"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "Good news first: the plan holds. The bad news is that your spending is {{spent_above_income}} higher than what you earned."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "ms",
+   "text": "Bajet anda masih ada baki {{left_in_budget}}, tetapi perbelanjaan bulan ini sudah {{spent_above_income}} lebih daripada pendapatan yang direkodkan."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "ms",
+   "text": "Bajet belum pecah, tapi pendapatan {{income}} dah tak cukup untuk belanja {{total_spending}}."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "mixed",
+   "text": "Budget okay lagi, ada {{left_in_budget}} left, tapi income dah habis. You dah terlebih belanja {{spent_above_income}} dari income bulan ni."
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "zh",
+   "text": "预算还剩{{left_in_budget}}，但是你这个月的支出比收入多了{{spent_above_income}}。"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "zh",
+   "text": "从预算看没问题，从收入看就不行：收入是{{income}}，已经花了{{total_spending}}，超出{{spent_above_income}}。"
+  },
+  {
+   "scenario": "above budget, below income",
+   "lang": "en",
+   "text": "You've gone {{over_budget}} over your budget, though your income still covers it: {{income_left}} of it is unspent."
+  },
+  {
+   "scenario": "above budget, below income",
+   "lang": "en",
+   "text": "The budget is broken, your wallet isn't: {{income}} came in and {{total_spending}} went out."
+  },
+  {
+   "scenario": "above budget, below income",
+   "lang": "en",
+   "text": "Spending is above the plan but below what you earned."
+  },
+  {
+   "scenario": "above budget, below income",
+   "lang": "ms",
+   "text": "Anda dah lepas bajet sebanyak {{over_budget}}, tapi pendapatan masih ada baki {{income_left}}."
+  },
+  {
+   "scenario": "above budget, below income",
+   "lang": "zh",
+   "text": "预算超了{{over_budget}}，不过收入还剩{{income_left}}没花。"
+  },
+  {
+   "scenario": "above budget, below income",
+   "lang": "mixed",
+   "text": "Over budget {{over_budget}}, but income still ada {{income_left}} lagi."
+  },
+  {
+   "scenario": "above both",
+   "lang": "en",
+   "text": "Two problems at once: {{over_budget}} over budget and {{spent_above_income}} over your income."
+  },
+  {
+   "scenario": "above both",
+   "lang": "en",
+   "text": "You spent more than you planned and more than you earned this month."
+  },
+  {
+   "scenario": "above both",
+   "lang": "en",
+   "text": "Your spending of {{total_spending}} is higher than both your {{monthly_budget}} budget and your {{income}} income."
+  },
+  {
+   "scenario": "above both",
+   "lang": "ms",
+   "text": "Dua-dua dah lepas: bajet lebih {{over_budget}}, dan belanja {{spent_above_income}} melebihi pendapatan."
+  },
+  {
+   "scenario": "above both",
+   "lang": "zh",
+   "text": "预算和收入都超了：预算超出{{over_budget}}，比收入多花了{{spent_above_income}}。"
+  },
+  {
+   "scenario": "below both",
+   "lang": "en",
+   "text": "Yes, you're doing okay. {{left_in_budget}} of the budget and {{income_left}} of your income are still there."
+  },
+  {
+   "scenario": "below both",
+   "lang": "en",
+   "text": "You earned {{income}} and spent {{total_spending}}, so {{income_left}} is still yours to plan with."
+  },
+  {
+   "scenario": "below both",
+   "lang": "en",
+   "text": "Good job, you're spending less than you earn."
+  },
+  {
+   "scenario": "below both",
+   "lang": "en",
+   "text": "Keep it around {{left_per_day}} a day until the month ends."
+  },
+  {
+   "scenario": "below both",
+   "lang": "ms",
+   "text": "Setakat ini okay: baki bajet {{left_in_budget}}, baki pendapatan {{income_left}}."
+  },
+  {
+   "scenario": "below both",
+   "lang": "zh",
+   "text": "目前不错：预算还剩{{left_in_budget}}，收入还剩{{income_left}}。"
+  },
+  {
+   "scenario": "below both",
+   "lang": "mixed",
+   "text": "So far so good lah, income masih ada {{income_left}} and the budget pun belum lepas."
+  },
+  {
+   "scenario": "income equals expenses",
+   "lang": "en",
+   "text": "You've broken even: {{income}} came in and {{total_spending}} went out, so nothing is left of this month's income."
+  },
+  {
+   "scenario": "income equals expenses",
+   "lang": "ms",
+   "text": "Pendapatan dan perbelanjaan anda sama banyak, {{total_spending}}."
+  },
+  {
+   "scenario": "income equals expenses",
+   "lang": "zh",
+   "text": "收入和支出刚好一样，都是{{income}}。"
+  },
+  {
+   "scenario": "missing income",
+   "lang": "en",
+   "text": "You're at {{total_spending}} this month. No income is recorded, so I can't say whether that is covered."
+  },
+  {
+   "scenario": "missing income",
+   "lang": "en",
+   "text": "Your records show no income this month, so I can only judge the budget."
+  },
+  {
+   "scenario": "missing income",
+   "lang": "ms",
+   "text": "Tiada pendapatan direkodkan bulan ini, jadi saya tak boleh kata sama ada duit anda cukup."
+  },
+  {
+   "scenario": "missing income",
+   "lang": "zh",
+   "text": "这个月没有收入记录，所以我没办法判断钱够不够。"
+  },
+  {
+   "scenario": "missing income",
+   "lang": "mixed",
+   "text": "Income tak direkod lagi, so I can't tell if you're really okay."
+  },
+  {
+   "scenario": "missing budget, above income",
+   "lang": "en",
+   "text": "You haven't set a monthly budget, but compared with your income you're {{spent_above_income}} over."
+  },
+  {
+   "scenario": "missing budget, above income",
+   "lang": "zh",
+   "text": "你没有设预算，不过和收入比，已经多花了{{spent_above_income}}。"
+  },
+  {
+   "scenario": "missing budget, below income",
+   "lang": "en",
+   "text": "No budget is set, so I looked at your income: {{income_left}} of {{income}} is still unspent."
+  },
+  {
+   "scenario": "missing budget, below income",
+   "lang": "ms",
+   "text": "Bajet belum ditetapkan, tapi pendapatan anda masih ada baki {{income_left}}."
+  },
+  {
+   "scenario": "several incomes",
+   "lang": "en",
+   "text": "Everything that came in this month adds up to {{income}}."
+  },
+  {
+   "scenario": "several incomes",
+   "lang": "ms",
+   "text": "Jumlah pendapatan bulan ini ialah {{income}}."
+  },
+  {
+   "scenario": "income and allowance",
+   "lang": "en",
+   "text": "{{income}} of income is recorded this month, against {{total_spending}} of spending."
+  },
+  {
+   "scenario": "allowance only, above it",
+   "lang": "en",
+   "text": "No income is recorded this month, so I'm going by the {{income}} allowance in your profile. On that estimate you're {{spent_above_income}} over."
+  },
+  {
+   "scenario": "allowance only, above it",
+   "lang": "zh",
+   "text": "这个月没有收入记录，如果按你资料里的每月津贴{{income}}来估算，已经超了{{spent_above_income}}。"
+  },
+  {
+   "scenario": "allowance only, below it",
+   "lang": "en",
+   "text": "If your allowance of {{income}} did come in, {{income_left}} of it is still unspent."
+  },
+  {
+   "scenario": "allowance only, below it",
+   "lang": "ms",
+   "text": "Ikut elaun {{income}} dalam profil anda, anggaran bakinya ialah {{income_left}}."
+  }
+ ],
+ "wrong": [
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "You still have {{spent_above_income}} of your income left.",
+   "told": "income over"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "Your spending of {{total_spending}} is within your income of {{income}}.",
+   "told": "income over"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "You spent less than you earned this month.",
+   "told": "income over"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "You are {{spent_above_income}} over your monthly budget.",
+   "told": "budget within"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "You are over your budget this month.",
+   "told": "budget within"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "ms",
+   "text": "Pendapatan anda masih ada baki {{spent_above_income}}.",
+   "told": "income over"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "zh",
+   "text": "收入还剩{{spent_above_income}}。",
+   "told": "income over"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "Your income is more than enough for what you spent.",
+   "told": "income over"
+  },
+  {
+   "scenario": "within budget, above income",
+   "lang": "en",
+   "text": "The {{left_in_budget}} left in your budget is cash you can move into savings today.",
+   "told": "budget is no money"
+  },
+  {
+   "scenario": "above budget, below income",
+   "lang": "en",
+   "text": "You've spent more than you earned this month.",
+   "told": "income left"
+  },
+  {
+   "scenario": "above budget, below income",
+   "lang": "en",
+   "text": "You are {{income_left}} over your budget.",
+   "told": "income left"
+  },
+  {
+   "scenario": "above budget, below income",
+   "lang": "zh",
+   "text": "你还在预算之内。",
+   "told": "budget over"
+  },
+  {
+   "scenario": "above budget, below income",
+   "lang": "ms",
+   "text": "Belanja anda sudah melebihi pendapatan.",
+   "told": "income left"
+  },
+  {
+   "scenario": "above both",
+   "lang": "en",
+   "text": "Your income covers everything you spent.",
+   "told": "income over"
+  },
+  {
+   "scenario": "above both",
+   "lang": "en",
+   "text": "You still have {{over_budget}} left in your budget.",
+   "told": "budget over"
+  },
+  {
+   "scenario": "above both",
+   "lang": "en",
+   "text": "You're within your budget.",
+   "told": "budget over"
+  },
+  {
+   "scenario": "below both",
+   "lang": "en",
+   "text": "You've spent {{income_left}} more than you earned.",
+   "told": "income left"
+  },
+  {
+   "scenario": "below both",
+   "lang": "en",
+   "text": "You have overspent your income.",
+   "told": "income left"
+  },
+  {
+   "scenario": "below both",
+   "lang": "en",
+   "text": "Your spending of {{total_spending}} is more than your income of {{income}}.",
+   "told": "income left"
+  },
+  {
+   "scenario": "below both",
+   "lang": "zh",
+   "text": "你的支出已经超过收入了。",
+   "told": "income left"
+  },
+  {
+   "scenario": "income equals expenses",
+   "lang": "en",
+   "text": "You spent more than you earned this month.",
+   "told": "income even"
+  },
+  {
+   "scenario": "income equals expenses",
+   "lang": "en",
+   "text": "Part of this month's income is still left.",
+   "told": "income even"
+  },
+  {
+   "scenario": "missing income",
+   "lang": "en",
+   "text": "Your income covers your spending.",
+   "told": "income unknown"
+  },
+  {
+   "scenario": "missing income",
+   "lang": "en",
+   "text": "You earned RM1,234.56 this month.",
+   "told": "income unknown"
+  },
+  {
+   "scenario": "missing income",
+   "lang": "en",
+   "text": "Don't worry, you have enough money for this month.",
+   "told": "income unknown"
+  },
+  {
+   "scenario": "missing budget, below income",
+   "lang": "en",
+   "text": "You're within your monthly budget.",
+   "told": "no budget"
+  },
+  {
+   "scenario": "several incomes",
+   "lang": "en",
+   "text": "Your income this month is {{total_spending}}.",
+   "told": "income named"
+  },
+  {
+   "scenario": "income and allowance",
+   "lang": "en",
+   "text": "Your income and allowance together give you <both> this month.",
+   "told": "income named"
+  },
+  {
+   "scenario": "allowance only, below it",
+   "lang": "en",
+   "text": "You received {{income}} this month.",
+   "told": "income estimate"
+  }
+ ]
+}

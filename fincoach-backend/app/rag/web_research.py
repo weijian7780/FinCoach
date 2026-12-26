@@ -33,10 +33,13 @@ before any network call.
 from __future__ import annotations
 
 import re
+from hashlib import sha256
 from time import monotonic
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Literal, TYPE_CHECKING
+
+from app.config import WEB_SEARCH_DEFAULT_COUNTRY
 from urllib.parse import urlparse, urljoin, parse_qsl, unquote
 from ipaddress import ip_address
 from math import isfinite
@@ -338,21 +341,54 @@ def is_named_product_allowed(tier: int | None) -> bool:
 
 # ---- De-identified query builder (invariant #7) ------------------------------
 
-# A sign-off cue and everything after it is dropped (that is where names/refs
-# tend to live: "Regards, Ahmad, ref 5234").
+# A sign-off cue in closing position and everything after it is dropped (that
+# is where names/refs tend to live: "Regards, Ahmad, ref 5234"). The same word
+# inside a sentence ("the best way", "Salam Takaful") or opening a message that
+# goes on to ask something ("Thanks. What is ASB?") is ordinary text.
 _SIGNOFF = re.compile(
-    r"\b(?:regards|kind\s+regards|warm\s+regards|best\s+regards|best\s+wishes|"
-    r"best|thanks|thank\s+you|sincerely|cheers|"
-    r"yours(?:\s+truly|\s+sincerely|\s+faithfully)?|salam|terima\s+kasih)\b.*",
-    re.IGNORECASE | re.DOTALL,
-)
-_EMAIL = re.compile(r"\S+@\S+\.\S+")
-_PHONE = re.compile(r"\+?\d[\d\s\-]{6,}\d")
-_REF_NUMBER = re.compile(
-    r"\b(?:ref|reference|acct|account|acc|no|id|nric|ic|member(?:ship)?)\b"
-    r"\.?\s*[:#]?\s*[\w-]*\d[\w-]*",
+    r"\b(?:kind\s+regards|warm\s+regards|best\s+regards|best\s+wishes|"
+    r"thank\s+you|terima\s+kasih|yours(?:\s+truly|\s+sincerely|\s+faithfully)?|"
+    r"regards|best|thanks|sincerely|cheers|salam)\b",
     re.IGNORECASE,
 )
+# A closing short enough to be a name/reference, not a message body.
+_SIGNOFF_MAX_TRAILING_WORDS = 5
+_EMAIL = re.compile(r"\S+@\S+\.\S+")
+_PHONE = re.compile(r"\+?\d[\d\s\-]{6,}\d")
+_YEAR_PAIR = re.compile(r"(?:19|20)\d{2}\s*[-\s]\s*(?:19|20)\d{2}")
+# Identifier words always take the number after them. Words that also name
+# an ordinary numbered thing ("EPF Account 3", "No 2") keep a standalone 1-3
+# digit number; longer or mixed numbers after them are still removed.
+_REF_NUMBER = re.compile(
+    r"\b(?:ref|reference|acct|nric|ic|member(?:ship)?)\b"
+    r"\.?\s*[:#]?\s*[\w-]*\d[\w-]*"
+    r"|\b(?:account|acc|no|id)\b"
+    r"\.?\s*[:#]?\s*(?!\d{1,3}(?![\w-]))[\w-]*\d[\w-]*",
+    re.IGNORECASE,
+)
+
+
+def _strip_signoff(text: str) -> str:
+    """Drop the closing block that starts at a sign-off cue in closing position.
+
+    A cue is in closing position when it starts a segment (the text, a line, or
+    a sentence after . ! ?), nothing after it asks a question, and either it
+    starts a later line (a letter's closing) or it is followed by punctuation
+    or the end and at most a few words (a name or reference) follow it.
+    """
+    for match in _SIGNOFF.finditer(text):
+        before = text[:match.start()].rstrip(" \t")
+        if before and before[-1] not in "\n.!?":
+            continue  # inside a sentence: ordinary text
+        rest = text[match.end():]
+        if "?" in rest:
+            continue  # the message goes on to ask something
+        later_line = before.endswith("\n") and bool(before.strip())
+        closes = not rest.strip(" \t") or rest.lstrip(" \t")[0] in ",.!:\n"
+        short = len(re.findall(r"\w+", rest)) <= _SIGNOFF_MAX_TRAILING_WORDS
+        if later_line or (closes and short):
+            return text[:match.start()]
+    return text
 _RM_AMOUNT = re.compile(r"\bRM\s?\d[\d,]*(?:\.\d{1,2})?", re.IGNORECASE)
 _LONG_DIGITS = re.compile(r"\b\d{5,}\b")  # phone/account/ref runs
 _WS = re.compile(r"\s+")
@@ -371,11 +407,12 @@ def build_research_query(question: str) -> str:
     the query stays useful. Returns ``""`` when nothing usable survives.
     """
     text = str(question or "")
-    text = _SIGNOFF.sub(" ", text)
+    text = _strip_signoff(text)
     text = _EMAIL.sub(" ", text)
     text = _REF_NUMBER.sub(" ", text)
     text = _RM_AMOUNT.sub(" ", text)
-    text = _PHONE.sub(" ", text)
+    # A plain year pair/range ("2025-2026") is topic, not a phone number.
+    text = _PHONE.sub(lambda m: m.group() if _YEAR_PAIR.fullmatch(m.group().strip()) else " ", text)
     text = _LONG_DIGITS.sub(" ", text)
     text = _WS.sub(" ", text).strip(" ,.;:-")
     return text[:_MAX_QUERY_CHARS].strip()
@@ -386,7 +423,7 @@ class WebResult:
     title: str
     url: str
     content: str
-    score: float
+    score: float | None
     published_date: str | None = None
 
 
@@ -411,26 +448,90 @@ class WebResearchCache:
     public_source_diagnostics: dict[str, Any] = field(default_factory=dict)
     search_calls: int = 0
     extract_calls: int = 0
+    # One bounded batch can use one independently billed Tavily request per URL.
+    tavily_extract_requests: int = 0
     # Guarded official-page fetches after a failed/clipped Tavily extraction.
     # Free of Tavily credit, so counted separately but capped per request.
     direct_fetches: int = 0
     cache_hits: int = 0
     credits: float | None = None
     last_error: str | None = None
+    # Bounded operational metadata only: never page text or provider messages.
+    extraction_events: list[dict[str, Any]] = field(default_factory=list)
+    # Request-local normalized search identities (wording + provider scope).
+    # Diagnostic events hold hashes, not proposed or owner-derived search text.
+    # A list rather than a set preserves the wording order for the retry prompt.
+    sent_searches: list[tuple[str, tuple]] = field(default_factory=list)
+    skipped_searches: list[dict[str, str]] = field(default_factory=list)
+    privacy_skips: list[dict[str, bool]] = field(default_factory=list)
+    exa_cost_dollars: float | None = None
+    fresh_required: bool = False
 
     def note_usage(self, response: Any) -> None:
         usage = response.get("usage") if isinstance(response, dict) else None
         credits = usage.get("credits") if isinstance(usage, dict) else None
         if type(credits) in (int, float) and isfinite(credits) and credits >= 0:
             self.credits = (self.credits or 0) + credits
+        cost = response.get('costDollars') if isinstance(response, dict) else None
+        dollars = cost.get('total') if isinstance(cost, dict) else None
+        if type(dollars) in (int, float) and isfinite(dollars) and dollars >= 0:
+            self.exa_cost_dollars = (self.exa_cost_dollars or 0) + dollars
+
+
+def _extraction_url(url: str) -> str:
+    """Retain the public page address without credentials or arbitrary query data."""
+    try:
+        parsed = urlparse(str(url or ""))
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            return "[invalid URL]"
+        host = parsed.hostname
+        if parsed.port:
+            host += f":{parsed.port}"
+        # The existing public-URL guard admits only bounded public selectors.
+        query = f"?{parsed.query}" if parsed.query and is_public_guidance_url(url) else ""
+        return f"{parsed.scheme}://{host}{parsed.path}{query}"
+    except (ValueError, TypeError):
+        return "[invalid URL]"
+
+
+def _extraction_method() -> str:
+    from app.config import WEB_SEARCH_PROVIDER
+    return WEB_SEARCH_PROVIDER if WEB_SEARCH_PROVIDER in {'exa', 'tavily'} else 'unknown'
+
+
+def _extraction_event(cache: WebResearchCache | None, url: str, method: str,
+                      success: bool, error_type: str | None = None, *, attempted: bool = True,
+                      elapsed_seconds: float = 0.0) -> None:
+    if cache is not None:
+        cache.extraction_events.append({"url": _extraction_url(url), "method": method,
+            "attempted": attempted, "success": success, "error_type": error_type,
+            "elapsed_ms": round(max(0.0, elapsed_seconds) * 1000, 1)})
+
+
+def _provider_extract_error(value: Any) -> str:
+    """Classify a provider failure without recording the untrusted message."""
+    if isinstance(value, dict):
+        value = value.get("type") or value.get("code") or value.get("message")
+    if isinstance(value, str):
+        if value in {'auth_error', 'quota', 'rate_limited', 'timeout', 'network_error', 'extraction_failed'}:
+            return value
+        if re.search(r"\b(?:timeout|timed out)\b", value, re.I):
+            return "timeout"
+        status = re.search(r"\b(?:HTTP\s*)?([45]\d\d)\b", value, re.I)
+        if status:
+            return f"http_{status.group(1)}"
+    return "provider_reported_failure"
 
 
 def _safe_error(error: Exception) -> str:
     """Classify failures without retaining credentials or provider response text."""
+    from app.search_provider import ProviderError
+    if isinstance(error, ProviderError):
+        return error.code
     status = getattr(error, "status_code", None)
     if status in (401, 403):
         return "auth_error"
-    if status in (432, 433):
+    if status in (402, 432, 433):
         return "quota"
     if status == 429:
         return "rate_limited"
@@ -461,18 +562,52 @@ def _parse_results(response: Any) -> list[WebResult]:
                 title=str(item.get("title") or "").strip() or _host(url),
                 url=url,
                 content=content,
-                score=float(item.get("score") or 0.0),
+                score=float(item['score']) if item.get('score') is not None else None,
                 published_date=str(item.get("published_date") or "")[:10] or None,
             )
         )
     return results
 
 
+def _normalized_query(query: Any) -> str:
+    """Compare search wording without case or whitespace differences."""
+    return " ".join(str(query or "").split()).casefold()
+
+
+def _search_scope(*, caged: bool, public_policy: bool,
+                  official_domains: tuple[str, ...] = (),
+                  discovery_mode: Literal["institution", "broader"] = "institution",
+                  country: str | None = None) -> tuple:
+    """Options that make the same words a different provider request.
+
+    Public-policy discovery is bounded either by a restricted official-domain
+    list or by the regional boost, never both. ``discovery_mode`` stays part of
+    the identity: an institution retry and a broader retry express different
+    discovery intents even when no trusted host was identified.
+    """
+    if public_policy:
+        domains = tuple(host for host in official_domains
+                        if discovery_mode == "institution"
+                        and classify_tier("https://" + host) in {1, 2})
+        if domains:
+            return ("public_policy", discovery_mode, domains)
+        return ("public_policy", discovery_mode, "country",
+                country or WEB_SEARCH_DEFAULT_COUNTRY)
+    if caged:
+        return ("caged",)
+    return ("general", country or WEB_SEARCH_DEFAULT_COUNTRY)
+
+
+def _search_identity(query: str, scope: tuple) -> tuple[str, tuple]:
+    return (_normalized_query(query), scope)
+
+
 def _search_pass(client: Any, query: str, *, caged: bool, max_results: int, timeout: float,
                  errors: list[str] | None = None, public_policy: bool = False,
                  official_domains: tuple[str, ...] = (),
                  cache: WebResearchCache | None = None,
-                 discovery_mode: Literal["institution", "broader"] = "institution") -> list[WebResult]:
+                 discovery_mode: Literal["institution", "broader"] = "institution",
+                 country: str | None = None) -> list[WebResult]:
     """Run one Tavily search pass, returning ``[]`` on any error.
 
     Pass 1 (``caged=True``): ``topic="finance"`` + ``include_domains`` restricted
@@ -482,7 +617,22 @@ def _search_pass(client: Any, query: str, *, caged: bool, max_results: int, time
     data), so this is where breaking news / new platforms surface. Scrapers are
     excluded. Each pass fails closed to ``[]`` so one bad call can't break a turn.
     """
-    key = (query, caged, max_results, public_policy, official_domains, discovery_mode)
+    started = monotonic()
+    normalized = _normalized_query(query)
+    scope = _search_scope(caged=caged, public_policy=public_policy,
+                          official_domains=official_domains,
+                          discovery_mode=discovery_mode, country=country)
+    identity = _search_identity(query, scope)
+    key = (query, caged, max_results, public_policy, official_domains, discovery_mode, country)
+    if cache is not None and identity in cache.sent_searches:
+        cache.skipped_searches.append({"reason": "duplicate_search",
+            "query_hash": sha256(normalized.encode("utf-8")).hexdigest()})
+        if key in cache.searches:
+            cache.cache_hits += 1
+            return list(cache.searches[key])
+        if errors is not None:
+            errors.append("duplicate_search")
+        return []
     if cache is not None and key in cache.searches:
         cache.cache_hits += 1
         return list(cache.searches[key])
@@ -494,6 +644,8 @@ def _search_pass(client: Any, query: str, *, caged: bool, max_results: int, time
     try:
         if cache is not None:
             cache.search_calls += 1
+            if normalized:
+                cache.sent_searches.append(identity)
         if public_policy:
             # Broad Malaysian official guidance, rather than a finance/news bias.
             # Domain preference is discovery, not proof of authority. Restrict
@@ -502,6 +654,7 @@ def _search_pass(client: Any, query: str, *, caged: bool, max_results: int, time
                        if classify_tier("https://" + host) in {1, 2}]
             response = client.search(
                 query=query, max_results=min(4, max(1, int(max_results))),
+                **({'fresh_required': True} if cache is not None and cache.fresh_required else {}),
                 search_depth="basic", topic="general",
                 # Without an identified institution host, discover broadly.
                 # A long finance-domain preference displaces unrelated public
@@ -511,7 +664,7 @@ def _search_pass(client: Any, query: str, *, caged: bool, max_results: int, time
                 # domains already establish the search boundary; keep the
                 # Malaysian boost only for open discovery.
                 **({"include_domains": domains, "include_domains_mode": "restrict"}
-                   if domains else {"country": "malaysia"}),
+                   if domains else {"country": country or WEB_SEARCH_DEFAULT_COUNTRY}),
                 # Public factual policy rejects anecdotal/community evidence.
                 # Do not spend its bounded discovery slots on social snippets
                 # that cannot authorize the requested facts in the first place.
@@ -524,6 +677,7 @@ def _search_pass(client: Any, query: str, *, caged: bool, max_results: int, time
                 max_results=max(1, int(max_results)),
                 search_depth="basic",
                 topic="finance",
+                **({'fresh_required': True} if cache is not None and cache.fresh_required else {}),
                 include_domains=list(_PREFERRED_DOMAINS),
                 include_domains_mode="prefer",
                 timeout=timeout,
@@ -534,7 +688,8 @@ def _search_pass(client: Any, query: str, *, caged: bool, max_results: int, time
                 max_results=max(1, int(max_results)),
                 search_depth="basic",
                 topic="general",
-                country="malaysia",
+                country=country or WEB_SEARCH_DEFAULT_COUNTRY,
+                **({'fresh_required': True} if cache is not None and cache.fresh_required else {}),
                 exclude_domains=list(_EXCLUDED_DOMAINS),
                 timeout=timeout,
             )
@@ -546,6 +701,8 @@ def _search_pass(client: Any, query: str, *, caged: bool, max_results: int, time
             cache.last_error = reason
         return []
     results = _parse_results(response)
+    from app.rag.search_similarity import score_unscored
+    results = score_unscored(query, results, timeout - (monotonic() - started))
     if cache is not None:
         cache.note_usage(response)
         cache.searches[key] = tuple(results)
@@ -565,6 +722,7 @@ def search_web(
     official_domains: tuple[str, ...] = (),
     cache: WebResearchCache | None = None,
     discovery_mode: Literal["institution", "broader"] = "institution",
+    country: str | None = None,
 ) -> list[WebResult]:
     """Two-pass Tavily search. Degrades to ``[]`` on any failure.
 
@@ -583,16 +741,24 @@ def search_web(
     if not api_key or not str(query or "").strip():
         return []
     try:
-        from tavily import TavilyClient  # lazy: optional dependency
+        from app.search_provider import provider
+        client = provider(api_key)
     except ImportError:
         if errors is not None:
             errors.append("sdk_unavailable")
         return []
-    client = TavilyClient(api_key=api_key)
+    except Exception as error:
+        reason = _safe_error(error)
+        if errors is not None:
+            errors.append(reason)
+        if cache is not None:
+            cache.last_error = reason
+        return []
 
     caged = _search_pass(client, query, caged=not unrestricted, max_results=max_results,
                          timeout=timeout, errors=errors, public_policy=public_policy,
-                         official_domains=official_domains, cache=cache, discovery_mode=discovery_mode)
+                         official_domains=official_domains, cache=cache, discovery_mode=discovery_mode,
+                         country=country)
     if single_search or public_policy or len(caged) >= _MIN_CAGED_RESULTS:
         return caged[:max_results]
 
@@ -600,7 +766,7 @@ def search_web(
     seen = {result.url for result in caged}
     merged = list(caged)
     for result in _search_pass(client, query, caged=False, max_results=max_results,
-                               timeout=timeout, errors=errors):
+                               timeout=timeout, errors=errors, cache=cache, country=country):
         if result.url in seen:
             continue
         seen.add(result.url)
@@ -691,7 +857,19 @@ def _complete_page_window(raw: str, query: str, *, subject_query: str = "") -> s
             # Prefer a paragraph boundary to cutting off the next instruction.
             boundaries = list(re.finditer(r"\n\s*\n", raw[start:end]))
             if boundaries:
-                end = start + boundaries[-1].start()
+                snapped = start + boundaries[-1].start()
+                if any(line.strip() and not re.match(r"#{1,6}\s", line.strip())
+                       for line in raw[start:snapped].splitlines()):
+                    end = snapped
+                else:
+                    # Snapping would leave only headings. Keep the section's
+                    # body below them, ending at its last full sentence inside
+                    # the limit (or at the limit when it has none).
+                    body_start = boundaries[-1].end()
+                    sentence_ends = [match.end() for match in re.finditer(
+                        r"[.!?][\"')\]*]*(?=\s)", raw[start:end]) if match.end() > body_start]
+                    if sentence_ends:
+                        end = start + sentence_ends[-1]
         window = subject_window(raw[start:end].strip())
         if not window:
             continue
@@ -779,8 +957,11 @@ def extract_passages(
     ``complete_context`` omits Tavily's query parameter to avoid its short snippet
     cutoffs, then selects one bounded section from full page text locally.
     """
-    clean_urls = [str(u or "").strip() for u in urls if str(u or "").strip()]
+    clean_urls = list(dict.fromkeys(str(u or "").strip() for u in urls if str(u or "").strip()))
     if not api_key or not clean_urls or timeout < 1:
+        reason = "no_api_key" if not api_key else "deadline"
+        for url in clean_urls:
+            _extraction_event(cache, url, _extraction_method(), False, reason, attempted=False)
         return {}
     # A different public gap can need a different passage from the same URL.
     cached = {url: cache.passages[(url, query, extract_depth, complete_context, subject_query)] for url in clean_urls
@@ -799,42 +980,67 @@ def extract_passages(
     raw_pages: dict[str, tuple[str, str]] = {}  # url -> (title, raw page text)
     if cache is not None and cache.extract_calls >= 4:
         cache.last_error = "extract_call_limit"
+        for url in clean_urls[:20]:
+            _extraction_event(cache, url, _extraction_method(), False, "extract_call_limit", attempted=False)
     else:
         try:
-            from tavily import TavilyClient  # lazy: optional dependency
+            from app.search_provider import provider as TavilyClient
+            from app.search_provider import ProviderError
         except ImportError:
             TavilyClient = None
-        response: Any = None
+            for url in clean_urls[:20]:
+                _extraction_event(cache, url, _extraction_method(), False, "sdk_unavailable", attempted=False)
         if TavilyClient is not None:
-            try:
-                client = TavilyClient(api_key=api_key)
+            from app.rag.research_checker_deadline import extract_with_deadline
+            def extract_one(url, remaining):
                 kwargs: dict[str, Any] = {
-                    "urls": clean_urls[:20],  # Tavily extract accepts up to 20 URLs
+                    "urls": [url],
                     "extract_depth": extract_depth,
-                    "timeout": timeout,
+                    "timeout": remaining,
                 }
                 if str(query or "").strip() and not complete_context:
                     kwargs["query"] = query  # rerank extracted chunks to the topic
                     kwargs["chunks_per_source"] = 3
                 if cache is not None:
                     kwargs["include_usage"] = True
-                    cache.extract_calls += 1
-                response = client.extract(**kwargs)
-            except Exception as error:
+                    if cache.fresh_required:
+                        kwargs['fresh_required'] = True
+                try:
+                    client = TavilyClient(api_key)
+                    return client.extract(**kwargs)
+                except ProviderError as error:
+                    return {'results': [], 'failed_results': [{'url': url, 'error': error.code}]}
+            if cache is not None:
+                cache.extract_calls += 1
+            bounded = extract_with_deadline(clean_urls[:20], extract_one, max(0, timeout - (monotonic() - started)))
+            if cache is not None:
+                cache.tavily_extract_requests += sum(attempted for _, _, _, _, attempted in bounded)
+            for url, (ok, response, error, elapsed, attempted) in zip(clean_urls[:20], bounded):
+                if not ok:
+                    if cache is not None:
+                        cache.last_error = "timeout" if error in {"deadline", "TimeoutError"} else "extraction_failed"
+                    _extraction_event(cache, url, _extraction_method(), False, error, attempted=attempted,
+                                      elapsed_seconds=elapsed)
+                    continue
                 if cache is not None:
-                    cache.last_error = _safe_error(error)
-                response = None
-        if response is not None and cache is not None:
-            cache.note_usage(response)
-            if response.get("failed_results"):
-                cache.last_error = "extraction_failed"
-        # Even on HTTP 200, failures surface in failed_results and results may be
-        # empty; we simply take whatever succeeded.
-        for item in (response or {}).get("results", []) or []:
-            url = str(item.get("url") or "").strip()
-            raw = str(item.get("raw_content") or "").strip()
-            if url in clean_urls and raw:
-                raw_pages[url] = (str(item.get("title") or raw[:180]), raw)
+                    cache.note_usage(response)
+                if not isinstance(response, dict):
+                    _extraction_event(cache, url, _extraction_method(), False, "invalid_response", elapsed_seconds=elapsed)
+                    continue
+                found = next((item for item in response.get("results", []) or []
+                              if str(item.get("url") or "").strip() == url
+                              and str(item.get("raw_content") or "").strip()), None)
+                if found:
+                    raw = str(found.get("raw_content") or "").strip()
+                    raw_pages[url] = (str(found.get("title") or raw[:180]), raw)
+                    _extraction_event(cache, url, _extraction_method(), True, elapsed_seconds=elapsed)
+                else:
+                    failed = next((item for item in response.get("failed_results", []) or []
+                                   if str(item.get("url") or "").strip() == url), None)
+                    error_type = (_provider_extract_error(failed.get("error")) if failed else "missing_result")
+                    if cache is not None and failed:
+                        cache.last_error = error_type if error_type in {'auth_error', 'quota', 'rate_limited', 'timeout', 'network_error'} else "extraction_failed"
+                    _extraction_event(cache, url, _extraction_method(), False, error_type, elapsed_seconds=elapsed)
     if cache is not None and complete_context:
         _direct_fetch_fallback(clean_urls, raw_pages, cache=cache,
                                remaining=timeout - (monotonic() - started))
@@ -880,23 +1086,18 @@ def _direct_fetch_fallback(urls: list[str], raw_pages: dict[str, tuple[str, str]
     retry = retry[:max(0, _DIRECT_FETCH_CAP - cache.direct_fetches)]
     if not retry or remaining < 1.5:
         return
-    from concurrent.futures import ThreadPoolExecutor, wait
+    from app.rag.research_checker_deadline import extract_with_deadline
     from app.rag.public_fetch import fetch_official_page
     cache.direct_fetches += len(retry)
-    allowance = min(_DIRECT_FETCH_TIMEOUT, remaining - 0.5)
-    pool = ThreadPoolExecutor(max_workers=len(retry), thread_name_prefix="official-fetch")
-    try:
-        futures = {pool.submit(fetch_official_page, url, timeout=allowance): url for url in retry}
-        done, _ = wait(futures, timeout=allowance + 0.5)
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+    allowance = min(_DIRECT_FETCH_TIMEOUT, remaining)
+    bounded = extract_with_deadline(retry, lambda url, left: fetch_official_page(url, timeout=left), allowance)
     recovered = 0
-    for future in done:
-        url = futures[future]
-        try:
-            raw = future.result()
-        except Exception:
-            raw = None
+    for url, (ok, raw, error, elapsed, attempted) in zip(retry, bounded):
+        if not ok:
+            _extraction_event(cache, url, "direct", False, error, attempted=attempted, elapsed_seconds=elapsed)
+            continue
+        _extraction_event(cache, url, "direct", bool(raw), None if raw else "unavailable_or_rejected",
+                          elapsed_seconds=elapsed)
         if raw and len(raw) > len(raw_pages.get(url, ("", ""))[1]):
             heading = re.search(r"(?m)^#{1,6}\s+(.{3,180})$", raw)
             raw_pages[url] = (heading.group(1) if heading else raw[:180], raw)
@@ -921,7 +1122,7 @@ def to_retrieved_chunks(
     """
     def _rank(result: WebResult) -> tuple[int, float]:
         tier = classify_tier(result.url)
-        return (_UNKNOWN_TIER_RANK if tier is None else tier, -result.score)
+        return (_UNKNOWN_TIER_RANK if tier is None else tier, -(result.score if result.score is not None else 0.0))
 
     ranked = sorted(results, key=_rank)
     chunks: list[RetrievedChunk] = []
@@ -935,7 +1136,7 @@ def to_retrieved_chunks(
                 page_number=None,
                 chunk_index=None,
                 content=result.content,
-                similarity=result.score,
+                similarity=result.score if result.score is not None else 0.0,
                 url=result.url,
                 source_type="web",
                 tier=tier,
@@ -985,6 +1186,10 @@ def research_evidence(
     cache: WebResearchCache | None = None,
     subject_query: str = "",
     discovery_mode: Literal["institution", "broader"] = "institution",
+    web_query: str | None = None,
+    web_query_guard: Any = None,
+    web_query_shorten: bool = False,
+    country: str | None = None,
 ) -> ResearchOutcome:
     """Search then extract: tier-ranked web chunks with real passage text.
 
@@ -1007,13 +1212,78 @@ def research_evidence(
     operation_timeout = max(0.1, timeout / (2 if single_search else 3))
     search_options = ({"single_search": True, "unrestricted": unrestricted}
                       if single_search else {})
+    if cache is not None:
+        search_options["cache"] = cache
     if public_policy:
         search_options.update(public_policy=True, official_domains=official_domains, cache=cache,
                               discovery_mode=discovery_mode)
-    results = search_web(query, api_key=api_key, max_results=max_results,
+    if country:
+        search_options["country"] = country
+    # The optional interpreter phrase affects web discovery only; extraction,
+    # evidence windows, and knowledge-base retrieval keep the existing query.
+    # A new phrase is usable only after the owner-scoped comparison immediately
+    # before the search. A failing guard cannot authorize the old query.
+    search_query = query
+    scope = _search_scope(caged=not unrestricted, public_policy=public_policy,
+                          official_domains=official_domains,
+                          discovery_mode=discovery_mode, country=country)
+    if web_query_guard is not None:
+        try:
+            guard_options = ({"timeout": max(0, timeout - (monotonic() - started))}
+                             if getattr(web_query_guard, "accepts_timeout", False) else {})
+            if web_query_shorten and getattr(web_query_guard, "accepts_shorten", False):
+                guard_options["shorten"] = True
+            guarded_query = web_query_guard(web_query or "", query, **guard_options)
+        except Exception:
+            if cache is not None:
+                cache.privacy_skips.append({"privacy_guard_unavailable": True})
+            return ResearchOutcome([], False, "privacy_skip_owned_name")
+        else:
+            from app.rag.search_privacy import SKIP_UNSAFE_SEARCH
+            if guarded_query is SKIP_UNSAFE_SEARCH:
+                if cache is not None:
+                    cache.privacy_skips.append({"privacy_guard_skip": True})
+                return ResearchOutcome([], False, "privacy_skip_owned_name")
+            if not isinstance(guarded_query, str) or not guarded_query.strip():
+                if cache is not None:
+                    cache.privacy_skips.append({"privacy_guard_unavailable": True})
+                return ResearchOutcome([], False, "privacy_skip_owned_name")
+            search_query = guarded_query
+            # A retry may shorten back to a phrase already sent in this scope.
+            # Ask the same privacy guard for one different phrase, giving it the
+            # public wording already tried. It re-checks owned names and re-masks
+            # numbers; no unsafe phrase can be authorized by this call.
+            if (cache is not None and getattr(web_query_guard, "accepts_avoid", False)
+                    and _search_identity(search_query, scope) in cache.sent_searches):
+                tried = tuple(dict.fromkeys(word for word, _ in cache.sent_searches))
+                alternative_options = {"timeout": max(0, timeout - (monotonic() - started)),
+                                       "avoid": tried}
+                if getattr(web_query_guard, "accepts_shorten", False):
+                    alternative_options["shorten"] = True
+                try:
+                    alternative = web_query_guard(web_query or "", query, **alternative_options)
+                except Exception:
+                    alternative = None
+                if alternative is SKIP_UNSAFE_SEARCH:
+                    if cache is not None:
+                        cache.privacy_skips.append({"privacy_guard_skip": True})
+                    return ResearchOutcome([], False, "privacy_skip_owned_name")
+                if isinstance(alternative, str) and alternative.strip():
+                    search_query = alternative
+    remaining = timeout - (monotonic() - started)
+    if remaining <= 0:
+        return ResearchOutcome([], False, "search_deadline")
+    operation_timeout = min(operation_timeout, remaining)
+    before = cache.search_calls if cache is not None else 0
+    skips_before = len(cache.skipped_searches) if cache is not None else 0
+    results = search_web(search_query, api_key=api_key, max_results=max_results,
                          timeout=operation_timeout, errors=errors, **search_options)
     if not results:
-        return ResearchOutcome([], True, errors[0] if errors else "no_results")
+        duplicate_only = (cache is not None and cache.search_calls == before
+                          and len(cache.skipped_searches) > skips_before)
+        reason = "duplicate_search" if duplicate_only else (errors[0] if errors else "no_results")
+        # Preserve the previous attempted-web semantics for all other failures.
+        return ResearchOutcome([], not duplicate_only, reason)
     extract_options = {"cache": cache} if cache is not None else {}
     if public_policy:
         # Application rules and document lists need their surrounding section.
@@ -1024,7 +1294,7 @@ def research_evidence(
     passages = extract_passages(
         [result.url for result in results],
         api_key=api_key,
-        query=query,
+        query=query if public_policy else search_query,
         timeout=timeout - (monotonic() - started),
         **extract_options,
     ) if timeout - (monotonic() - started) >= 1 else {}
@@ -1052,7 +1322,14 @@ def research_evidence(
         )
         for result in results
     ]
-    return ResearchOutcome(to_retrieved_chunks(enriched), True, "ok",
+    chunks = to_retrieved_chunks(enriched)
+    # A search snippet is not evidence that the page was fetched now. Only a
+    # successful extraction earns today's checked_at; fallback text keeps an
+    # unknown check date so it cannot count as fresh.
+    chunks = [replace(chunk, checked_at=None)
+              if chunk.url and chunk.url not in passages else chunk
+              for chunk in chunks]
+    return ResearchOutcome(chunks, True, "ok",
                            cache.last_error if cache is not None else None)
 
 
@@ -1062,6 +1339,7 @@ def research(
     api_key: str,
     max_results: int = 4,
     timeout: float = 8.0,
+    web_query_guard: Any = None,
 ) -> list[RetrievedChunk]:
     """Backward-compatible list wrapper over ``research_evidence``.
 
@@ -1070,5 +1348,6 @@ def research(
     lives in the service).
     """
     return research_evidence(
-        query, api_key=api_key, max_results=max_results, timeout=timeout
+        query, api_key=api_key, max_results=max_results, timeout=timeout,
+        web_query_guard=web_query_guard,
     ).chunks

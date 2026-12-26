@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from PIL import Image
 
+from app.receipt_category import category_names
 from app.receipt_extraction import Receipt, extract_with_gemini, normalize_receipt, validate_contract
 from app.receipt_ocr import OCRLine, OCRLines, extract_receipt
 
@@ -69,12 +70,34 @@ def test_provider_failure_returns_marked_fallback(error):
     assert result["reviewRequired"] and result["totalAmount"] == "8.50"
 
 
+@pytest.mark.parametrize("suggestion", ["Food", "Others", "Supplies", ""])
+def test_fallback_uses_semantic_result_for_purchases(suggestion):
+    categories = category_names(["Supplies"])
+    rows = [OCRLine(t, .98) for t in ("Campus Mart", "Item 8.50", "TOTAL 8.50")]
+    with patch("app.receipt_ocr.run_paddle_ocr", return_value=rows), patch(
+        "app.receipt_extraction.extract_with_gemini", return_value=None), patch(
+        "app.receipt_ocr.classify_category", return_value=(suggestion, .8, "mock")) as classify:
+        result = extract_receipt(image(), allowed_categories=categories)
+    classify.assert_called_once_with(result["merchant"], result["items"], allowed_categories=categories)
+    assert result["suggestedCategory"] == suggestion
+    assert result["reviewRequired"]
+
+
 def test_uncertain_fields_never_filled_from_other_sources():
     p = payload()
     p["evidence"]["totalAmount"]["status"] = "uncertain"
     result = normalize_receipt(Receipt.model_validate(p))
     assert result["totalAmount"] == ""
     assert result["reviewRequired"]
+
+
+@pytest.mark.parametrize("amount,expected", [("0.00", ""), (None, "Food"), ("14.80", "Food")])
+def test_category_requires_purchase_evidence_even_on_provider_success(amount, expected):
+    p = payload()
+    p["items"][0]["amount"] = amount
+    assert normalize_receipt(Receipt.model_validate(p))["suggestedCategory"] == expected
+    p["items"] = []
+    assert normalize_receipt(Receipt.model_validate(p))["suggestedCategory"] == ""
 
 
 def test_decimal_reconciliation_warns_without_replacing_printed_total():
@@ -97,6 +120,27 @@ def test_bundle_modifiers_and_unpriced_items_do_not_inflate_charges():
     assert result["items"][0]["amount"] == 42.90
     assert len(result["items"][0]["modifiers"]) == 3
     assert result["reviewRequired"]
+
+
+@pytest.mark.parametrize("unpriced", [False, True])
+def test_printed_zero_and_rounding_are_not_missing_prices(unpriced):
+    p = payload()
+    p.update(merchant="Watsons", totalAmount="13.00", suggestedCategory="Others")
+    p["breakdown"].update(subtotal="12.99", rounding="0.01")
+    p["evidence"]["merchant"]["text"] = "Watsons"
+    p["evidence"]["totalAmount"]["text"] = "RM13.00"
+    p["items"] = [dict(description=name, amount=amount, quantity=1, modifiers=[])
+                  for name, amount in [("DARL TP ASW CHARCO", "12.99"), ("WS BASKET TRACKING", "0.00"),
+                                       ("Complimentary item", "0.00")]]
+    if unpriced:
+        p["items"].append(dict(description="Separate purchase", amount=None, quantity=1, modifiers=[]))
+    result = normalize_receipt(Receipt.model_validate(p))
+    assert [(item["description"], item["amount"]) for item in result["items"]] == [("DARL TP ASW CHARCO", 12.99)]
+    assert result["totalAmount"] == "13.00" and result["summaryBreakdown"]["rounding"] == "0.01"
+    assert result["reviewRequired"] == unpriced
+    assert len(result["reviewWarnings"]) == int(unpriced)
+    if unpriced:
+        assert "unreadable price" in result["reviewWarnings"][0]
 
 
 @pytest.mark.parametrize("key,value", [("totalAmount", "NaN"), ("totalAmount", 14.80),
@@ -138,6 +182,30 @@ def test_malformed_json_gets_one_repair_with_same_image():
         generate.side_effect = [response("{bad"), response(json.dumps(payload()))]
         result = extract_with_gemini(image(), [])
     assert result["totalAmount"] == "14.80" and generate.call_count == 2
+
+
+@pytest.mark.parametrize("repair", [False, True])
+def test_custom_category_scoped_to_schema_repair_and_final_validation(repair):
+    allowed = category_names(["Personal Care"])
+    p = dict(payload(), suggestedCategory="Personal Care")
+    other_user = category_names(["Equipment"])
+    assert validate_contract(p, [], allowed_categories=other_user)
+    with patch("app.receipt_vision.config.GEMINI_API_KEY", "test"), patch("google.genai.Client") as factory:
+        generate = factory.return_value.__enter__.return_value.models.generate_content
+        responses = [dict(p, suggestedCategory="Equipment"), p] if repair else [p]
+        generate.side_effect = [response(json.dumps(part)) for part in responses]
+        result = extract_with_gemini(image(), [], allowed_categories=allowed)
+    assert result["suggestedCategory"] == "Personal Care"
+    assert generate.call_count == len(responses)
+    for call in generate.call_args_list:
+        config = call.kwargs["config"]
+        field = config.response_json_schema["properties"]["suggestedCategory"]
+        assert field["anyOf"] == [{"type": "string", "enum": list(allowed)}, {"type": "null"}]
+        assert "Personal Care" not in config.system_instruction
+        assert json.loads(call.kwargs["contents"][1])["customCategories"] == ["Personal Care"]
+    if repair:
+        errors = json.loads(generate.call_args.kwargs["contents"][1])["repairErrors"]
+        assert any("suggestedCategory" in error for error in errors)
 
 
 def test_failed_contract_repair_is_not_accepted():

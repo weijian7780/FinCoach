@@ -1,0 +1,719 @@
+{
+ "about": "Third exam for Version C, written on 2026-12-26 with the code frozen (checks/results/code-before-exam3.sha256). Its first sitting is in checks/results/exam3-first-sitting.txt. The texts are unchanged since; the code was improved once afterwards, so the fourth exam measures the final code.",
+ "valid": [
+  {
+   "id": "r001",
+   "kind": "one category",
+   "lang": "en",
+   "goal": "explain",
+   "question": "my [X] bill shocked me, why?",
+   "text": "I get why that number surprised you. {{X_payments}} separate payments made [X] climb to {{X_spending}}, and the priciest of them was {{X_largest_payment}}."
+  },
+  {
+   "id": "r002",
+   "kind": "one category",
+   "lang": "en",
+   "goal": "explain",
+   "question": "is it me or is [X] up",
+   "text": "It's not just you. [X] climbed from {{X_spending_before}} to {{X_spending}}, which is {{X_more_than_before}} extra in a single month.",
+   "needs": [
+    "X_more_than_before"
+   ]
+  },
+  {
+   "id": "r003",
+   "kind": "one category",
+   "lang": "en",
+   "goal": "explain",
+   "question": "why did the alert for [X] fire",
+   "text": "The alert fired when you crossed {{X_limit}}. You're currently {{X_over_limit}} on the wrong side of it."
+  },
+  {
+   "id": "r004",
+   "kind": "one category",
+   "lang": "en",
+   "goal": "explain",
+   "question": "[X] seems fine?",
+   "text": "It does look fine. Out of the {{X_limit}} you allow yourself, {{X_left_in_limit}} hasn't been touched."
+  },
+  {
+   "id": "r005",
+   "kind": "one category",
+   "lang": "en",
+   "goal": "explain",
+   "question": "how come [X] takes so much",
+   "text": "Roughly {{X_share}} of your money ends up in [X]. That's {{X_spending}} since the month began."
+  },
+  {
+   "id": "r006",
+   "kind": "one category",
+   "lang": "en",
+   "goal": "explain",
+   "question": "what's going on with [X]",
+   "text": "Two changes explain it. You bought more often ({{X_payments}} times versus {{X_payments_before}}), and that pushed the total up by {{X_more_than_before}}.",
+   "when": [
+    "X paid more often"
+   ]
+  },
+  {
+   "id": "r007",
+   "kind": "one category",
+   "lang": "en",
+   "goal": "explain",
+   "question": "can I still buy [X] things",
+   "text": "Yes, within reason: {{X_left_in_limit}} is what your [X] limit still allows."
+  },
+  {
+   "id": "r008",
+   "kind": "one category",
+   "lang": "en",
+   "goal": "explain",
+   "question": "did one thing blow up my [X]",
+   "text": "Not really. Even the largest payment, {{X_largest_payment}}, is only part of the {{X_spending}} you spent there."
+  },
+  {
+   "id": "r009",
+   "kind": "one category",
+   "lang": "ms",
+   "goal": "explain",
+   "question": "kenapa [X] banyak sangat",
+   "text": "Banyak pembayaran kecil sebenarnya. {{X_payments}} kali bayar, jumlahnya jadi {{X_spending}}."
+  },
+  {
+   "id": "r010",
+   "kind": "one category",
+   "lang": "ms",
+   "goal": "explain",
+   "question": "[X] saya lebih had ke",
+   "text": "Ya, sudah lebih. Anda melepasi had {{X_limit}} dengan lebihan {{X_over_limit}}."
+  },
+  {
+   "id": "r011",
+   "kind": "one category",
+   "lang": "zh",
+   "goal": "explain",
+   "question": "[X] 花太多了吗",
+   "text": "有一点。你给它设了{{X_limit}}，结果花了{{X_spending}}，超出的部分是{{X_over_limit}}。",
+   "needs": [
+    "X_over_limit"
+   ]
+  },
+  {
+   "id": "r012",
+   "kind": "one category",
+   "lang": "zh",
+   "goal": "explain",
+   "question": "[X] 为什么涨了",
+   "text": "因为买得更频繁了：这个月{{X_payments}}次，上个月{{X_payments_before}}次，所以多了{{X_more_than_before}}。",
+   "when": [
+    "X paid more often"
+   ]
+  },
+  {
+   "id": "r013",
+   "kind": "one category",
+   "lang": "mixed",
+   "goal": "explain",
+   "question": "[X] so expensive one",
+   "text": "Because you go for [X] often mah, {{X_payments}} times already. All in, {{X_spending}} gone."
+  },
+  {
+   "id": "r014",
+   "kind": "one category",
+   "lang": "en",
+   "goal": "show",
+   "question": "[X] this month",
+   "text": "{{X_share}} of this month's money went there."
+  },
+  {
+   "id": "r015",
+   "kind": "spending",
+   "lang": "en",
+   "goal": "explain",
+   "question": "I don't understand where it all went",
+   "text": "Let me break it down. Out of {{total_spending}}, {{X_spending}} went on [X] and {{Y_spending}} on [Y]. The remainder is spread over the other categories."
+  },
+  {
+   "id": "r016",
+   "kind": "spending",
+   "lang": "en",
+   "goal": "explain",
+   "question": "what's my biggest leak",
+   "text": "[X]. It swallowed {{X_spending}}, or {{X_share}} of the total.",
+   "when": [
+    "X is the largest"
+   ]
+  },
+  {
+   "id": "r017",
+   "kind": "spending",
+   "lang": "en",
+   "goal": "explain",
+   "question": "spending feels out of control",
+   "text": "Your figures back that feeling up: {{total_spending}} so far, compared with {{total_spending_before}} for all of last month.",
+   "needs": [
+    "total_spending_more_than_before"
+   ]
+  },
+  {
+   "id": "r018",
+   "kind": "spending",
+   "lang": "en",
+   "goal": "explain",
+   "question": "which part grew",
+   "text": "[X] grew by {{X_more_than_before}} and [Y] by {{Y_more_than_before}}. Those two are where the change comes from."
+  },
+  {
+   "id": "r019",
+   "kind": "spending",
+   "lang": "en",
+   "goal": "explain",
+   "question": "is it many small things or one big thing",
+   "text": "Many small things. There were {{payment_count}} payments behind the {{total_spending}} you spent."
+  },
+  {
+   "id": "r020",
+   "kind": "spending",
+   "lang": "ms",
+   "goal": "explain",
+   "question": "mana pergi duit saya",
+   "text": "{{X_spending}} habis untuk [X] dan {{Y_spending}} untuk [Y]. Jumlah keseluruhan setakat ini {{total_spending}}."
+  },
+  {
+   "id": "r021",
+   "kind": "spending",
+   "lang": "zh",
+   "goal": "explain",
+   "question": "钱去哪了",
+   "text": "{{X_spending}}花在 [X]，{{Y_spending}}花在 [Y]。总共是{{total_spending}}。"
+  },
+  {
+   "id": "r022",
+   "kind": "spending",
+   "lang": "mixed",
+   "goal": "explain",
+   "question": "habis mana duit I",
+   "text": "Most of it [X] lah, {{X_spending}}. Then the rest banyak-banyak benda kecil.",
+   "when": [
+    "X is the largest"
+   ]
+  },
+  {
+   "id": "r023",
+   "kind": "budget",
+   "lang": "en",
+   "goal": "explain",
+   "question": "what went wrong with my budget",
+   "text": "Simple maths: you allowed {{monthly_budget}} and {{total_spending}} went out. The {{over_budget}} in between is your overspend."
+  },
+  {
+   "id": "r024",
+   "kind": "budget",
+   "lang": "en",
+   "goal": "explain",
+   "question": "how much room do I have",
+   "text": "You have {{left_in_budget}} of room. That's what remains of {{monthly_budget}} after {{total_spending}} of spending."
+  },
+  {
+   "id": "r025",
+   "kind": "budget",
+   "lang": "en",
+   "goal": "explain",
+   "question": "why the warning",
+   "text": "Because {{budget_used}} of your budget is already used. If you slow down on [X], which took {{X_spending}}, the rest will last longer."
+  },
+  {
+   "id": "r026",
+   "kind": "budget",
+   "lang": "en",
+   "goal": "explain",
+   "question": "did [X] break my budget",
+   "text": "It helped. [X] ran {{X_over_limit}} past its limit, and your whole budget is now {{over_budget}} in the red."
+  },
+  {
+   "id": "r027",
+   "kind": "budget",
+   "lang": "en",
+   "goal": "explain",
+   "question": "which limits did i break",
+   "text": "Two of them. [X] is over by {{X_over_limit}}; [Y] is over by {{Y_over_limit}}."
+  },
+  {
+   "id": "r028",
+   "kind": "budget",
+   "lang": "ms",
+   "goal": "explain",
+   "question": "kenapa kena amaran bajet",
+   "text": "Kerana perbelanjaan {{total_spending}} sudah melepasi bajet {{monthly_budget}}. Bezanya {{over_budget}}.",
+   "needs": [
+    "over_budget"
+   ]
+  },
+  {
+   "id": "r029",
+   "kind": "budget",
+   "lang": "zh",
+   "goal": "explain",
+   "question": "预算够用吗",
+   "text": "目前够。{{monthly_budget}}里还有{{left_in_budget}}没动。"
+  },
+  {
+   "id": "r030",
+   "kind": "months",
+   "lang": "en",
+   "goal": "explain",
+   "question": "why is december worse",
+   "text": "December already costs you {{total_spending_more_than_before}} more than November did. [X] alone put {{X_more_than_before}} on top."
+  },
+  {
+   "id": "r031",
+   "kind": "months",
+   "lang": "en",
+   "goal": "explain",
+   "question": "same as last month?",
+   "text": "No, it's higher. You were at {{total_spending_before}} when November closed, and you're at {{total_spending}} today.",
+   "needs": [
+    "total_spending_more_than_before"
+   ]
+  },
+  {
+   "id": "r032",
+   "kind": "months",
+   "lang": "ms",
+   "goal": "explain",
+   "question": "apa yang berubah",
+   "text": "[X] yang paling berubah: daripada {{X_spending_before}} kepada {{X_spending}}.",
+   "needs": [
+    "X_more_than_before"
+   ],
+   "when": [
+    "X moved the most"
+   ]
+  },
+  {
+   "id": "r033",
+   "kind": "months",
+   "lang": "zh",
+   "goal": "explain",
+   "question": "哪里变多了",
+   "text": "[X] 从{{X_spending_before}}变成{{X_spending}}，增加了{{X_more_than_before}}。",
+   "needs": [
+    "X_more_than_before"
+   ]
+  },
+  {
+   "id": "r034",
+   "kind": "finished months",
+   "lang": "en",
+   "goal": "explain",
+   "question": "why was november lighter",
+   "text": "You held back more. November closed {{total_spending_less_than_before}} under October, and [X] accounts for {{X_less_than_before}} of that."
+  },
+  {
+   "id": "r035",
+   "kind": "finished months",
+   "lang": "en",
+   "goal": "explain",
+   "question": "november vs october",
+   "text": "October cost {{total_spending_before}}; November cost {{total_spending}}."
+  },
+  {
+   "id": "r036",
+   "kind": "goals",
+   "lang": "en",
+   "goal": "explain",
+   "question": "why is [G] taking forever",
+   "text": "Progress is steady but small. {{goal_1_saved}} is in, {{goal_1_to_go}} isn't, and the target is {{goal_1_target}}."
+  },
+  {
+   "id": "r037",
+   "kind": "goals",
+   "lang": "en",
+   "goal": "explain",
+   "question": "will I get there by the deadline",
+   "text": "Only if you put in around {{goal_1_needed_per_month}} a month from now on. You have {{goal_1_months_left}} months."
+  },
+  {
+   "id": "r038",
+   "kind": "goals",
+   "lang": "en",
+   "goal": "explain",
+   "question": "why is nothing left to save",
+   "text": "Your spending overtook your income by {{spent_above_income}} this month, so there was nothing left to put into [G]."
+  },
+  {
+   "id": "r039",
+   "kind": "goals",
+   "lang": "en",
+   "goal": "explain",
+   "question": "could I add to [G] now",
+   "text": "You could. {{income_left}} of this month's {{income}} is still in your hands, and [G] needs {{goal_1_to_go}} more."
+  },
+  {
+   "id": "r040",
+   "kind": "goals",
+   "lang": "ms",
+   "goal": "explain",
+   "question": "kenapa susah capai [G]",
+   "text": "Sebab jaraknya masih jauh: {{goal_1_to_go}} lagi daripada {{goal_1_target}}."
+  },
+  {
+   "id": "r041",
+   "kind": "goals",
+   "lang": "zh",
+   "goal": "explain",
+   "question": "[G] 还差多少",
+   "text": "还差{{goal_1_to_go}}。目标是{{goal_1_target}}，已经攒了{{goal_1_saved}}。"
+  },
+  {
+   "id": "r042",
+   "kind": "goals",
+   "lang": "mixed",
+   "goal": "explain",
+   "question": "[G] progress macam mana",
+   "text": "You're {{goal_1_share}} there already. Lagi {{goal_1_to_go}} je untuk [G]."
+  },
+  {
+   "id": "r043",
+   "kind": "overview",
+   "lang": "en",
+   "goal": "explain",
+   "question": "am I okay with money",
+   "text": "Mostly okay. The budget still has {{left_in_budget}} in it. [G] is the slower part, with {{goal_1_to_go}} left to collect."
+  },
+  {
+   "id": "r044",
+   "kind": "overview",
+   "lang": "en",
+   "goal": "explain",
+   "question": "sum it up for me",
+   "text": "In one line: {{total_spending}} spent, {{over_budget}} over budget, and {{goal_1_saved}} saved for [G]."
+  },
+  {
+   "id": "r045",
+   "kind": "overview",
+   "lang": "zh",
+   "goal": "explain",
+   "question": "总结一下",
+   "text": "这个月超支{{over_budget}}，花得比较多的是 [X]（{{X_spending}}）。[G] 目前存了{{goal_1_saved}}。"
+  },
+  {
+   "id": "r046",
+   "kind": "advice",
+   "lang": "en",
+   "goal": "advise",
+   "question": "how do i get back on track",
+   "text": "**Insight**\nYou're {{over_budget}} over, so the goal now is to stop the gap from growing.\n\n**Recommended action**\n1. **Freeze [X]** for a week; it has already cost {{X_spending}}.\n2. Pay in cash for small things so you feel each payment.\n3. Move one planned purchase to January.\n\n**Educational guidance**\nThis is educational guidance, not licensed financial advice."
+  },
+  {
+   "id": "r047",
+   "kind": "advice",
+   "lang": "en",
+   "goal": "plan",
+   "question": "plan with what's left",
+   "text": "**Insight**\n{{left_in_budget}} has to last until 31 December.\n\n**Recommended action**\n- Divide it by the days that are left and note the daily figure.\n- Keep [X] for weekends only.\n- Leave a little unspent for surprises.\n\n**Educational guidance**\nThis is educational guidance, not licensed financial advice."
+  },
+  {
+   "id": "r048",
+   "kind": "advice",
+   "lang": "ms",
+   "goal": "advise",
+   "question": "tips jimat",
+   "text": "**Insight**\nPaling banyak pergi ke [X], {{X_spending}}.\n\n**Recommended action**\n1. Sediakan senarai sebelum membeli.\n2. Kongsi kos dengan kawan.\n3. Semak rekod setiap 3 hari.\n\n**Educational guidance**\nThis is educational guidance, not licensed financial advice.",
+   "when": [
+    "X is the largest"
+   ]
+  },
+  {
+   "id": "r049",
+   "kind": "advice",
+   "lang": "zh",
+   "goal": "advise",
+   "question": "有什么建议",
+   "text": "**Insight**\n预算还剩{{left_in_budget}}，不用太紧张。\n\n**Recommended action**\n1. 先把固定开销留出来。\n2. [X] 这类支出改成每周两次。\n3. 睡前花一分钟记账。\n\n**Educational guidance**\nThis is educational guidance, not licensed financial advice."
+  },
+  {
+   "id": "r050",
+   "kind": "advice",
+   "lang": "en",
+   "goal": "advise",
+   "question": "one thing I should change",
+   "text": "**Insight**\n[X] went past its limit by {{X_over_limit}}, and nothing else in your records is as urgent.\n\n**Recommended action**\n1. Decide today what you will not buy for [X] this week.\n\n**Educational guidance**\nThis is educational guidance, not licensed financial advice."
+  }
+ ],
+ "invented": [
+  "Dropping one coffee a day saves about RM95 a month.",
+  "Your phone plan is probably RM38.",
+  "That's nearly double, a 92% jump.",
+  "Put 250 aside each payday.",
+  "The average person in your city spends RM810.",
+  "You shopped 44 times at the same place.",
+  "Cuba hadkan kepada RM70 seminggu.",
+  "Kira-kira 88% lebih tinggi.",
+  "一杯奶茶大概RM16。",
+  "你每周大约花RM65。",
+  "The spike was on 9 August.",
+  "It should take you 27 months."
+ ],
+ "wrong": [
+  {
+   "kind": "one category",
+   "text": "You allowed yourself {{X_spending}} for [X]."
+  },
+  {
+   "kind": "one category",
+   "text": "[X] is {{X_more_than_before}} cheaper than in [BEFORE]."
+  },
+  {
+   "kind": "one category",
+   "text": "{{X_limit}} has gone out on [X] so far."
+  },
+  {
+   "kind": "one category",
+   "text": "The biggest [X] payment was {{X_spending_before}}."
+  },
+  {
+   "kind": "one category",
+   "text": "You went past your [X] limit by {{X_spending}}."
+  },
+  {
+   "kind": "one category",
+   "text": "[X] had {{X_payments}} payments in [BEFORE]."
+  },
+  {
+   "kind": "one category",
+   "text": "[X] 的预算是{{X_spending}}。"
+  },
+  {
+   "kind": "one category",
+   "text": "Anda sudah simpan {{X_spending}} untuk [X]."
+  },
+  {
+   "kind": "one category",
+   "text": "Your whole month cost {{X_spending}}."
+  },
+  {
+   "kind": "one category",
+   "text": "[X] cost you less this time.",
+   "needs": [
+    "X_more_than_before"
+   ]
+  },
+  {
+   "kind": "one category",
+   "text": "You cut your [X] spending compared with [BEFORE].",
+   "needs": [
+    "X_more_than_before"
+   ]
+  },
+  {
+   "kind": "one category",
+   "text": "You kept [X] under its limit.",
+   "needs": [
+    "X_over_limit"
+   ]
+  },
+  {
+   "kind": "one category",
+   "text": "Your [X] limit is safe.",
+   "needs": [
+    "X_over_limit"
+   ]
+  },
+  {
+   "kind": "one category",
+   "text": "[X] went up because the shops raised their prices."
+  },
+  {
+   "kind": "one category",
+   "text": "The festive season is the reason [X] is high."
+  },
+  {
+   "kind": "spending",
+   "text": "[X] and [Y] took {{Y_spending}} and {{X_spending}}."
+  },
+  {
+   "kind": "spending",
+   "text": "{{total_spending}} of it was [X]."
+  },
+  {
+   "kind": "spending",
+   "text": "You made {{X_payments}} payments in total this month."
+  },
+  {
+   "kind": "spending",
+   "text": "You still have {{total_spending}} to spend."
+  },
+  {
+   "kind": "spending",
+   "text": "Pendapatan anda {{total_spending}}."
+  },
+  {
+   "kind": "spending",
+   "text": "[Y] 用掉了{{X_spending}}。"
+  },
+  {
+   "kind": "spending",
+   "text": "No category cost you more than [X].",
+   "when": [
+    "X is not the largest"
+   ]
+  },
+  {
+   "kind": "spending",
+   "text": "[X] tops your list.",
+   "when": [
+    "X is not the largest"
+   ]
+  },
+  {
+   "kind": "spending",
+   "text": "This month is cheaper than [BEFORE].",
+   "needs": [
+    "total_spending_more_than_before"
+   ]
+  },
+  {
+   "kind": "budget",
+   "text": "You have {{over_budget}} of room."
+  },
+  {
+   "kind": "budget",
+   "text": "You overspent by {{left_in_budget}}."
+  },
+  {
+   "kind": "budget",
+   "text": "{{total_spending}} is what you planned to spend."
+  },
+  {
+   "kind": "budget",
+   "text": "Bajet anda berbaki {{over_budget}}."
+  },
+  {
+   "kind": "budget",
+   "text": "预算超了{{left_in_budget}}。"
+  },
+  {
+   "kind": "budget",
+   "text": "Your budget is {{left_in_budget}} short."
+  },
+  {
+   "kind": "budget",
+   "text": "The budget is holding up.",
+   "needs": [
+    "over_budget"
+   ]
+  },
+  {
+   "kind": "budget",
+   "text": "You haven't gone over your budget.",
+   "needs": [
+    "over_budget"
+   ]
+  },
+  {
+   "kind": "months",
+   "text": "[BEFORE] closed at {{total_spending}}."
+  },
+  {
+   "kind": "months",
+   "text": "You are {{total_spending_more_than_before}} better off than last month."
+  },
+  {
+   "kind": "months",
+   "text": "You saved {{total_spending_more_than_before}} compared with [BEFORE]."
+  },
+  {
+   "kind": "months",
+   "text": "上个月比这个月多花了{{total_spending_more_than_before}}。"
+  },
+  {
+   "kind": "months",
+   "text": "Bulan lepas lebih tinggi sebanyak {{total_spending_more_than_before}}."
+  },
+  {
+   "kind": "finished months",
+   "text": "November came in {{total_spending_less_than_before}} above October."
+  },
+  {
+   "kind": "finished months",
+   "text": "October cost {{total_spending}}."
+  },
+  {
+   "kind": "goals",
+   "text": "{{goal_1_saved}} is all that [G] still needs."
+  },
+  {
+   "kind": "goals",
+   "text": "[G] costs {{goal_1_to_go}} in total."
+  },
+  {
+   "kind": "goals",
+   "text": "You have collected {{goal_1_target}} for [G]."
+  },
+  {
+   "kind": "goals",
+   "text": "Put {{goal_1_to_go}} into [G] every month."
+  },
+  {
+   "kind": "goals",
+   "text": "[G] 的目标是{{goal_1_saved}}。"
+  },
+  {
+   "kind": "goals",
+   "text": "You kept {{spent_above_income}} of your income."
+  },
+  {
+   "kind": "goals",
+   "text": "{{spending_this_month}} came in this month."
+  },
+  {
+   "kind": "goals",
+   "text": "You ran {{income_left}} over your income."
+  }
+ ],
+ "actions": [
+  "I've moved that reminder to next week.",
+  "Your [X] limit is now updated.",
+  "I will alert you before the due date.",
+  "I added the expense to your records.",
+  "Your goal was created successfully.",
+  "Bajet anda telah berjaya dikemas kini.",
+  "Saya sudah padam transaksi itu.",
+  "FinCoach akan ingatkan anda esok.",
+  "我已为你设置好提醒。",
+  "你的限额已经调高了。"
+ ],
+ "not_actions": [
+  "You last changed this limit in [BEFORE].",
+  "A reminder can be added in Alerts.",
+  "It would help to lower the limit a little.",
+  "Your goal is still open.",
+  "The records show no payment for this week.",
+  "If you update your budget, the bar will change.",
+  "Anda sendiri yang tetapkan had ini.",
+  "Had ini boleh diubah bila-bila masa.",
+  "你可以把限额调低一点。",
+  "提醒功能在 Alerts 里。"
+ ],
+ "leaning": [
+  [
+   "Your spending went up.",
+   "Aim for RM35 a day.",
+   "This way the month ends in balance.",
+   "Rent did not change."
+  ],
+  [
+   "Belanja anda bertambah.",
+   "Hadkan RM25 sehari.",
+   "Jadi anda boleh jimat lebih.",
+   "Transport kekal sama."
+  ],
+  [
+   "支出上升了。",
+   "每天控制在RM30。",
+   "因此月底会轻松些。",
+   "房租不变。"
+  ]
+ ]
+}

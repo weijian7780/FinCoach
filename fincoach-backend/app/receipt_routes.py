@@ -8,8 +8,10 @@ from fastapi import APIRouter, File, Header, HTTPException, UploadFile, status
 from PIL import Image, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 
-from app.auth import require_authenticated_user
+from app.auth import AuthenticatedUser, require_authenticated_user
+from app.receipt_category import BUILTIN_NAMES, category_names
 from app.receipt_ocr import extract_receipt
+from app.supabase_client import get_user_supabase
 
 router = APIRouter(prefix="/receipts", tags=["receipts"])
 
@@ -31,9 +33,14 @@ EXPECTED_IMAGE_FORMATS = {
 }
 
 
-def verify_access_token(authorization: str | None) -> str:
-    """Verify the mobile Supabase JWT and return its user ID."""
-    return require_authenticated_user(authorization).user_id
+def _expense_category_names(user: AuthenticatedUser) -> tuple[str, ...]:
+    try:
+        response = (get_user_supabase(user.token).table("categories").select("name")
+                    .eq("user_id", user.user_id).eq("type", "expense").execute())
+        return category_names(row["name"] for row in response.data or [])
+    except Exception as exc:
+        logger.warning("Receipt custom category lookup failed (%s); using built-ins.", type(exc).__name__)
+        return BUILTIN_NAMES
 
 
 def validate_receipt_image(image_bytes: bytes, content_type: str) -> None:
@@ -75,7 +82,7 @@ async def extract_receipt_endpoint(
     file: UploadFile = File(...),
     authorization: str | None = Header(default=None),
 ) -> dict:
-    verify_access_token(authorization)
+    user = await run_in_threadpool(require_authenticated_user, authorization)
     if file.content_type not in ALLOWED_RECEIPT_TYPES:
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Use a JPEG, PNG, or WebP image.")
     image_bytes = await file.read(MAX_RECEIPT_BYTES + 1)
@@ -84,8 +91,9 @@ async def extract_receipt_endpoint(
     if not image_bytes:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Receipt image is empty.")
     validate_receipt_image(image_bytes, file.content_type)
+    categories = await run_in_threadpool(_expense_category_names, user)
     try:
-        return await run_in_threadpool(extract_receipt, image_bytes)
+        return await run_in_threadpool(extract_receipt, image_bytes, allowed_categories=categories)
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except Exception as exc:

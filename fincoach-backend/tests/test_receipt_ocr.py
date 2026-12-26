@@ -41,7 +41,7 @@ class ReceiptParserTests(unittest.TestCase):
         self.assertEqual(result["merchant"], "MYDIN MART")
         self.assertEqual(result["transactionDate"], "2026-07-14")
         self.assertEqual(result["totalAmount"], "15.70")
-        self.assertEqual(result["suggestedCategory"], "Food")
+        self.assertEqual(result["suggestedCategory"], "")
         self.assertEqual(
             result["items"],
             [
@@ -55,7 +55,7 @@ class ReceiptParserTests(unittest.TestCase):
             [OCRLine("KEDAI MAKAN", 0.9), OCRLine("NASI AYAM 8.50", 0.85), OCRLine("10.00", 0.8)]
         )
         self.assertEqual(result["totalAmount"], "")
-        self.assertEqual(result["suggestedCategory"], "Food")
+        self.assertEqual(result["suggestedCategory"], "")
 
     def test_returns_editable_empty_fields_instead_of_inventing_values(self):
         result = parse_receipt([OCRLine("THANK YOU", 0.7)])

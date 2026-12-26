@@ -35,7 +35,7 @@ def test_quantity_summary_and_qr_payment_do_not_become_products():
     assert len(result["items"]) == 1
     assert "CRISPY SET A" in result["items"][0]["description"]
     assert result["items"][0]["amount"] == 14
-    assert result["suggestedCategory"] == "Food"
+    assert result["suggestedCategory"] == ""
 
 
 def test_missed_product_does_not_turn_column_heading_into_item():
