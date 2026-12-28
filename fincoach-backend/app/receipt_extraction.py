@@ -10,6 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator
 
 from app.receipt_category import BUILTIN_NAMES, CATEGORIES, CATEGORY_POLICY
+from app.receipt_ocr import check_quoted_total
 from app.receipt_vision import verify_receipt_image
 
 
@@ -217,6 +218,17 @@ def normalize_receipt(receipt: Receipt):
     if values["totalAmount"] is not None and Decimal(values["totalAmount"]) <= 0:
         values["totalAmount"] = None
         warnings.append("Enter a positive final payable amount.")
+    # The quoted line must itself name this payable amount before the answer counts as verified.
+    quoted, printed, other_currency = check_quoted_total(evidence["totalAmount"]["text"])
+    if values["totalAmount"] is not None:
+        if quoted == "foreign" and currency == "MYR":
+            currency = other_currency
+        elif quoted == "unknown":
+            warnings.append("Payable total is ambiguous; please check it.")
+        elif quoted in ("refund", "other", "unclear") or (quoted == "amount" and Decimal(str(printed)) != Decimal(values["totalAmount"])):
+            warnings.append("Printed payable amounts conflict; please confirm the total.")
+        if quoted == "refund":
+            values["totalAmount"] = None  # money going back is never filled in as an expense
     if receipt.multipleReceipts:
         values = dict.fromkeys(values)
         warnings.append("Multiple receipts are visible; select one receipt and rescan.")
