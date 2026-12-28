@@ -133,7 +133,7 @@ class PhoneReceiptParserTests(unittest.TestCase):
 
     def test_wrapped_product_rows_attach_to_the_following_price_row(self):
         result = parse_receipt(rows("CAFE", "Item Qty Total", "SR 1001 Meat + 3 Vege",
-            "$7.10 1 $7.10", "SR 1002 Vegetable", "$1.10 1 $1.10",
+            "7.10 1 7.10", "SR 1002 Vegetable", "1.10 1 1.10",
             "TOTAL 8.20", "Follow us on Facebook"))
         self.assertEqual([item["amount"] for item in result["items"]], [7.1, 1.1])
         self.assertEqual(result["items"][0]["description"], "SR 1001 Meat + 3 Vege")

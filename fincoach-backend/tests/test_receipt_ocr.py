@@ -103,11 +103,26 @@ class ReconstructedRowTests(unittest.TestCase):
         ]
         result = parse_receipt(lines)
         self.assertEqual(result["merchant"], "STARBUCKS Store #10208")
-        self.assertEqual(result["totalAmount"], "4.95")
-        self.assertEqual(
-            [item["description"] for item in result["items"]], ["Vt Pep Mocha"]
-        )
+        # Dollars are never shown as ringgit, matching the image reader.
+        self.assertEqual(result["totalAmount"], "")
+        self.assertEqual(result["items"], [])
+        self.assertTrue(any(warning.startswith("Receipt uses $;") for warning in result["parserWarnings"]))
         self.assertEqual(result["transactionDate"], "2014-07-12")
+
+    def test_ringgit_total_and_items_survive_split_starbucks_layout(self):
+        lines = [
+            OCRLine("STARBUCKS Store #10208", 0.98),
+            OCRLine("12/07/2014 06:43 PM", 0.99),
+            OCRLine("Vt Pep Mocha 4.95", 0.98),
+            OCRLine("Sbux Card 4.95", 0.96),
+            OCRLine("Subtotal RM4.95", 0.99),
+            OCRLine("Total RM4.95", 0.99),
+            OCRLine("Change Due RM0.00", 0.96),
+            OCRLine("SBUX Card x3228 New Balance: 37.45", 0.98),
+        ]
+        result = parse_receipt(lines)
+        self.assertEqual(result["totalAmount"], "4.95")
+        self.assertEqual([item["description"] for item in result["items"]], ["Vt Pep Mocha"])
 
 
 class MultilingualLayoutTests(unittest.TestCase):
