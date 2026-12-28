@@ -1,7 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -13,7 +13,8 @@ import { NotificationBell } from '@/components/notifications/notification-bell';
 import { AppText as Text } from '@/components/ui/app-text';
 import { authColors, authFont } from '@/constants/auth-theme';
 import { fetchBudgetMonth } from '@/lib/budget';
-import { formatBudgetMoney, getBudgetLeftColor, getLimitMetrics, getLimitStatus, getUnbudgetedCategorySpending, monthKey, shiftMonth } from '@/lib/budget-domain';
+import { onBudgetChange } from '@/lib/budget-changes';
+import { describeAmountLeft, formatBudgetMoney, getBudgetLeftColor, getLimitMetrics, getLimitStatus, getUnbudgetedCategorySpending, isBudgetMonth, monthKey, shiftMonth } from '@/lib/budget-domain';
 import { useAuth } from '@/lib/auth-context';
 import { fetchTransactions } from '@/lib/transactions';
 import type { BudgetMonthData, Category, TransactionWithCategory } from '@/lib/types';
@@ -45,6 +46,7 @@ function CategoryBudgetCard({ category, limitAmount, usedAmount }: { category: C
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}><Text selectable style={{ fontFamily: authFont.semibold, fontSize: 14, color: authColors.onSurface }}>{formatBudgetMoney(metrics.usedAmount)} <Text style={{ fontFamily: authFont.regular, color: authColors.onSurfaceVariant }}>/ {formatBudgetMoney(metrics.limitAmount)}</Text></Text><Text selectable style={{ fontFamily: authFont.semibold, fontSize: 13, color: leftColor.text, fontVariant: ['tabular-nums'] }}>{metrics.percentage}% used</Text></View>
       <BudgetProgress ratio={metrics.ratio} color={leftColor.bar} height={7} />
+      <Text selectable style={amountLeftText}>{describeAmountLeft(usedAmount, limitAmount, 'left')}</Text>
     </View>
   );
 }
@@ -88,28 +90,54 @@ export default function BudgetScreen() {
   const insets = useSafeAreaInsets();
   const { profile, session } = useAuth();
   const userId = session?.user.id;
-  const [month, setMonth] = useState(() => monthKey());
-  const [data, setData] = useState<BudgetMonthData | null>(null);
+  // An alert opens this tab on its own month.
+  const params = useLocalSearchParams<{ month?: string }>();
+  const requestedMonth = isBudgetMonth(params.month) ? params.month : null;
+  const [month, setMonth] = useState(() => requestedMonth ?? monthKey());
+  // Kept together with the user and month they belong to, so figures of another month are never shown.
+  const [loaded, setLoaded] = useState<{ shownFor: string; data: BudgetMonthData; transactions: TransactionWithCategory[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [transactions, setTransactions] = useState<TransactionWithCategory[]>([]);
+  const latestRequest = useRef(0);
 
-  const load = useCallback(async (refresh = false) => {
+  // Used once and then cleared, so the month arrows keep working and the same alert can be opened again.
+  useFocusEffect(useCallback(() => {
+    if (!requestedMonth) return;
+    setMonth(requestedMonth);
+    router.setParams({ month: undefined });
+  }, [requestedMonth]));
+
+  const shownFor = `${userId} ${month}`;
+  const load = useCallback(async (mode: 'full' | 'pull' | 'quiet' = 'full') => {
     if (!userId) return;
-    if (refresh) setRefreshing(true);
-    else setLoading(true);
+    // Answers can arrive out of order. Only the newest request may change the screen.
+    const request = ++latestRequest.current;
+    if (mode === 'pull') setRefreshing(true);
+    if (mode === 'full') setLoading(true);
     setError(null);
-    try { const [budget, loadedTransactions] = await Promise.all([fetchBudgetMonth(userId, month), fetchTransactions(userId)]); setData(budget); setTransactions(loadedTransactions); }
-    catch (cause) { setError(errorMessage(cause)); }
-    finally { setLoading(false); setRefreshing(false); }
-  }, [month, userId]);
+    try {
+      const [budget, loadedTransactions] = await Promise.all([fetchBudgetMonth(userId, month), fetchTransactions(userId)]);
+      if (request !== latestRequest.current) return;
+      setLoaded({ shownFor, data: budget, transactions: loadedTransactions });
+    } catch (cause) {
+      if (request === latestRequest.current) setError(errorMessage(cause));
+    } finally {
+      if (request === latestRequest.current) { setLoading(false); setRefreshing(false); }
+    }
+  }, [month, shownFor, userId]);
 
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    void load();
+    if (!userId) return;
+    return onBudgetChange(userId, (changed) => { if (!changed || changed === month) void load('quiet'); });
+  }, [load, month, userId]));
 
+  const current = loaded?.shownFor === shownFor ? loaded : null;
+  const data = current?.data;
   const parent = data?.monthlyBudget ?? null;
   const monthPrefix = month.slice(0, 7);
-  const expenses = transactions.filter((item) => item.category.type === 'expense' && item.transaction_date.startsWith(monthPrefix));
+  const expenses = (current?.transactions ?? []).filter((item) => item.category.type === 'expense' && item.transaction_date.startsWith(monthPrefix));
   const spentByCategory = new Map<number, number>();
   expenses.forEach((item) => spentByCategory.set(item.category_id, (spentByCategory.get(item.category_id) ?? 0) + item.amount));
   const overall = getLimitMetrics(expenses.reduce((sum, item) => sum + item.amount, 0), parent?.limit_amount ?? 0);
@@ -133,10 +161,10 @@ export default function BudgetScreen() {
         <Text style={{ fontFamily: authFont.bold, fontSize: 18, color: authColors.primary }}>FinCoach</Text>
         <NotificationBell />
       </View>
-      <ScrollView contentInsetAdjustmentBehavior="automatic" refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={authColors.primary} />} contentContainerStyle={{ paddingTop: 8, paddingHorizontal: 20, paddingBottom: insets.bottom + 96, gap: 18 }}>
+      <ScrollView contentInsetAdjustmentBehavior="automatic" refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load('pull')} tintColor={authColors.primary} />} contentContainerStyle={{ paddingTop: 8, paddingHorizontal: 20, paddingBottom: insets.bottom + 96, gap: 18 }}>
         <Text selectable style={{ fontFamily: authFont.bold, fontSize: 26, letterSpacing: -0.3, color: authColors.onSurface }}>Monthly Budget</Text>
         <MonthSelector month={month} onPrevious={() => setMonth((value) => shiftMonth(value, -1))} onNext={() => setMonth((value) => shiftMonth(value, 1))} />
-        {loading ? (
+        {loading || (!current && !error) ? (
           <View style={[prototypeCard, { alignItems: 'center', paddingVertical: 36 }]}><ActivityIndicator color={authColors.primary} /><Text style={{ color: authColors.onSurfaceVariant }}>Loading budget…</Text></View>
         ) : error ? (
           <View style={[prototypeCard, { alignItems: 'center', paddingVertical: 24 }]}><MaterialIcons name="cloud-off" size={30} color={authColors.error} /><Text selectable accessibilityRole="alert" style={{ textAlign: 'center', fontFamily: authFont.regular, color: authColors.error }}>{error}</Text><Pressable onPress={() => void load()} style={secondaryButton}><Text style={secondaryButtonText}>Retry</Text></Pressable></View>
@@ -148,7 +176,7 @@ export default function BudgetScreen() {
               <Text selectable style={labelCaps}>TOTAL MONTHLY BUDGET</Text>
               <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}><Text selectable style={{ flexShrink: 1, fontFamily: authFont.bold, fontSize: 25, letterSpacing: -0.2, color: authColors.onSurface, fontVariant: ['tabular-nums'] }}>{formatBudgetMoney(overall.usedAmount)} <Text style={{ fontFamily: authFont.regular, fontSize: 14, color: authColors.onSurfaceVariant }}>/ {formatBudgetMoney(overall.limitAmount)}</Text></Text><Text selectable style={{ fontFamily: authFont.semibold, fontSize: 12, color: authColors.onSurfaceVariant }}>{overall.percentage}% Used</Text></View>
               <BudgetProgress ratio={overall.ratio} height={8} />
-              <Text selectable style={{ textAlign: 'right', fontFamily: authFont.regular, fontSize: 12, color: authColors.onSurfaceVariant }}>{formatBudgetMoney(overall.remainingAmount)} remaining</Text>
+              <Text selectable style={amountLeftText}>{describeAmountLeft(overall.usedAmount, overall.limitAmount, 'remaining')}</Text>
               <View style={{ height: 1, backgroundColor: authColors.outlineVariant, opacity: 0.45 }} />
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}><MaterialIcons name="info-outline" size={16} color={authColors.onSurfaceVariant} /><Text selectable style={{ flex: 1, fontFamily: authFont.regular, fontSize: 12, color: authColors.onSurfaceVariant }}>{expenses.length} expense{expenses.length === 1 ? '' : 's'} included for this month.</Text></View>
             </View>
@@ -172,6 +200,7 @@ export default function BudgetScreen() {
 }
 
 const labelCaps = { fontFamily: authFont.bold, fontSize: 10, lineHeight: 14, letterSpacing: 0.65, color: authColors.onSurfaceVariant } as const;
+const amountLeftText = { textAlign: 'right', fontFamily: authFont.regular, fontSize: 12, color: authColors.onSurfaceVariant } as const;
 const unbudgetedCard = { ...prototypeCard, borderWidth: 1, borderColor: '#E4B765' } as const;
 const noLimitBadge = { minHeight: 28, justifyContent: 'center', paddingHorizontal: 9, borderRadius: 999, backgroundColor: '#FFF1D6' } as const;
 const noLimitBadgeText = { fontFamily: authFont.semibold, fontSize: 11, color: '#8A5200' } as const;

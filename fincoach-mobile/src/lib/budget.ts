@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/pagination';
 import { supabase } from '@/lib/supabase';
 import type {
   BudgetMonthData,
@@ -7,7 +8,7 @@ import type {
   MonthlyBudget,
 } from '@/lib/types';
 
-type QueryResult = { data: unknown; error: unknown };
+type QueryResult = { data: unknown; error: unknown; count?: number | null };
 
 type BudgetQuery = PromiseLike<QueryResult> & {
   delete: () => BudgetQuery;
@@ -16,6 +17,7 @@ type BudgetQuery = PromiseLike<QueryResult> & {
   maybeSingle: () => Promise<QueryResult>;
   or: (filters: string) => BudgetQuery;
   order: (column: string, options: Record<string, unknown>) => BudgetQuery;
+  range: (from: number, to: number) => BudgetQuery;
   select: (...args: unknown[]) => BudgetQuery;
   single: () => Promise<QueryResult>;
   update: (value: Record<string, unknown>) => BudgetQuery;
@@ -57,28 +59,27 @@ export async function fetchCategoryLimits(
   month: string,
   client: BudgetDataClient = defaultClient,
 ) {
-  const { data, error } = await client
+  // Saving a month removes every limit it does not list, so a cut-off list must never look complete.
+  return fetchAllRows<CategoryLimit>(() => client
     .from('budgets')
-    .select('*')
+    .select('*', { count: 'exact' })
     .eq('user_id', userId)
     .eq('month', month)
-    .order('created_at', { ascending: true });
-  throwIfError(error);
-  return (data ?? []) as CategoryLimit[];
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true }));
 }
 
 export async function fetchBudgetCategories(
   userId: string,
   client: BudgetDataClient = defaultClient,
 ) {
-  const { data, error } = await client
+  return fetchAllRows<Category>(() => client
     .from('categories')
-    .select('*')
+    .select('*', { count: 'exact' })
     .eq('type', 'expense')
     .or(`user_id.is.null,user_id.eq.${userId}`)
-    .order('name', { ascending: true });
-  throwIfError(error);
-  return (data ?? []) as Category[];
+    .order('name', { ascending: true })
+    .order('id', { ascending: true }));
 }
 
 export async function fetchBudgetMonth(
@@ -171,10 +172,11 @@ export async function createCustomCategory(
   return requireRow<Category>(data, 'Category was created but no row was returned.');
 }
 
+/** Changes only the given fields, so an edit made on another phone meanwhile is kept. */
 export async function updateCustomCategory(
   categoryId: number,
   userId: string,
-  input: CustomCategoryInput,
+  input: Partial<CustomCategoryInput>,
   client: BudgetDataClient = defaultClient,
 ) {
   const { data, error } = await client

@@ -14,10 +14,11 @@ import { describe, expect, test, vi } from 'vitest';
 
 vi.mock('@/lib/supabase', () => ({ supabase: {} }));
 
-type Result = { data: unknown; error: unknown };
+type Result = { data: unknown; error: unknown; count?: number };
 
 function createBuilder(result: Partial<Result> = {}) {
   const response: Result = { data: result.data ?? null, error: result.error ?? null };
+  const rows = Array.isArray(result.data) ? result.data as unknown[] : [];
   const builder: Record<string, ReturnType<typeof vi.fn>> & {
     then?: (resolve: (value: Result) => unknown, reject?: (reason: unknown) => unknown) => Promise<unknown>;
   } = {
@@ -25,6 +26,7 @@ function createBuilder(result: Partial<Result> = {}) {
     eq: vi.fn(),
     or: vi.fn(),
     order: vi.fn(),
+    range: vi.fn(),
     insert: vi.fn(),
     update: vi.fn(),
     upsert: vi.fn(),
@@ -35,6 +37,8 @@ function createBuilder(result: Partial<Result> = {}) {
   for (const method of ['select', 'eq', 'or', 'order', 'insert', 'update', 'upsert', 'delete'] as const) {
     builder[method].mockReturnValue(builder);
   }
+  // Like the real server, never more than 1,000 rows at a time.
+  builder.range.mockImplementation(async (from: number, to: number) => ({ ...response, data: rows.slice(from, Math.min(to + 1, from + 1000)), count: rows.length }));
   builder.single.mockResolvedValue(response);
   builder.maybeSingle.mockResolvedValue(response);
   builder.then = (resolve, reject) => Promise.resolve(response).then(resolve, reject);
@@ -81,6 +85,14 @@ describe('budget month persistence', () => {
     expect(builders.get('budgets')?.eq).toHaveBeenCalledWith('user_id', 'user-1');
     expect(builders.get('budgets')?.eq).toHaveBeenCalledWith('month', '2026-07-01');
     expect(builders.get('categories')?.or).toHaveBeenCalledWith('user_id.is.null,user_id.eq.user-1');
+  });
+
+  test('reads every category and limit, also past the first page', async () => {
+    const categories = Array.from({ length: 1001 }, (_, index) => ({ ...category, id: index + 1 }));
+    const limits = Array.from({ length: 1001 }, (_, index) => ({ id: index + 1, category_id: index + 1, amount: 1 }));
+    const { client } = createClient({ categories: { data: categories }, budgets: { data: limits } });
+    const month = await fetchBudgetMonth('user-1', '2026-07-01', client);
+    expect([month.categories.length, month.categoryLimits.length]).toEqual([1001, 1001]);
   });
 
   test('upserts the overall monthly budget by owner and month', async () => {

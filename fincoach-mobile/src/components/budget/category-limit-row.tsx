@@ -8,6 +8,7 @@ import type { Category } from '@/lib/types';
 
 export function CategoryLimitRow({
   category,
+  editable = true,
   error,
   isLast = false,
   onChangeText,
@@ -15,6 +16,7 @@ export function CategoryLimitRow({
   value,
 }: {
   category: Category;
+  editable?: boolean;
   error?: string | null;
   isLast?: boolean;
   onChangeText: (value: string) => void;
@@ -57,6 +59,7 @@ export function CategoryLimitRow({
           <Text style={{ fontFamily: authFont.regular, fontSize: 14, color: authColors.onSurfaceVariant }}>RM</Text>
           <AppTextInput
             accessibilityLabel={`${category.name} limit`}
+            editable={editable}
             keyboardType="decimal-pad"
             onChangeText={onChangeText}
             placeholder="0"

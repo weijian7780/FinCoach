@@ -2,7 +2,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
 import type { ComponentProps } from 'react';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -12,6 +12,7 @@ import { TransactionRow } from '@/components/transactions/transaction-row';
 import { authColors, authFont } from '@/constants/auth-theme';
 import { useAuth } from '@/lib/auth-context';
 import { fetchMonthlyBudget } from '@/lib/budget';
+import { onBudgetChange } from '@/lib/budget-changes';
 import { monthKey } from '@/lib/budget-domain';
 import { fetchSavingsGoals } from '@/lib/savings';
 import { getSavingsMetrics } from '@/lib/savings-domain';
@@ -20,11 +21,22 @@ import type { MonthlyBudget, SavingsGoal, TransactionWithCategory } from '@/lib/
 
 type IconName = ComponentProps<typeof MaterialIcons>['name'];
 
+type HomeMoney = {
+  /** The user and month whose budget and expenses both loaded. */
+  loadedFor: string | null;
+  budget: MonthlyBudget | null;
+  transactions: TransactionWithCategory[] | null;
+  /** The last load was not complete. */
+  failed: boolean;
+};
+
 function firstName(name: string | null | undefined) {
   const part = (name ?? '').trim().split(/\s+/)[0];
   return part || 'there';
 }
 function rm(value: number) {
+  // Less than RM1 over budget would round to "RM -0".
+  if (value < 0 && Math.round(value) === 0) return `RM ${value.toFixed(2)}`;
   return `RM ${value.toLocaleString('en-MY', { maximumFractionDigits: 0 })}`;
 }
 
@@ -33,29 +45,47 @@ export default function HomeScreen() {
   const { profile, session } = useAuth();
   const userId = session?.user.id;
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
-  const [monthlyBudget, setMonthlyBudget] = useState<MonthlyBudget | null>(null);
-  const [transactions, setTransactions] = useState<TransactionWithCategory[]>([]);
+  // The budget and the expenses always come from the same load, or the balance would be wrong.
+  const [money, setMoney] = useState<HomeMoney>({ loadedFor: null, budget: null, transactions: null, failed: false });
+  const latestRequest = useRef(0);
 
   const load = useCallback(async () => {
     if (!userId) return;
+    const request = ++latestRequest.current;
+    const month = monthKey();
     const [goalsResult, budgetResult, transactionsResult] = await Promise.allSettled([
       fetchSavingsGoals(userId),
-      fetchMonthlyBudget(userId, monthKey()),
+      fetchMonthlyBudget(userId, month),
       fetchTransactions(userId),
     ]);
+    if (request !== latestRequest.current) return;
     if (goalsResult.status === 'fulfilled') setGoals(goalsResult.value);
-    if (budgetResult.status === 'fulfilled') setMonthlyBudget(budgetResult.value);
-    if (transactionsResult.status === 'fulfilled') setTransactions(transactionsResult.value);
+    const loadedFor = `${userId} ${month}`;
+    const budget = budgetResult.status === 'fulfilled' ? budgetResult : null;
+    const expenses = transactionsResult.status === 'fulfilled' ? transactionsResult : null;
+    setMoney((last) => {
+      if (budget && expenses) return { loadedFor, budget: budget.value, transactions: expenses.value, failed: false };
+      if (last.loadedFor === loadedFor) return { ...last, failed: true };
+      return { loadedFor: null, budget: null, transactions: expenses?.value ?? null, failed: true };
+    });
   }, [userId]);
 
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    void load();
+    if (!userId) return;
+    return onBudgetChange(userId, (changed) => { if (!changed || changed === monthKey()) void load(); });
+  }, [load, userId]));
 
   const topPad = insets.top + 8;
-  const budgetLimit = monthlyBudget?.limit_amount ?? null;
+  const budgetLoaded = money.loadedFor === `${userId} ${monthKey()}`;
+  const budgetLimit = budgetLoaded ? money.budget?.limit_amount ?? null : null;
+  const transactions = money.transactions ?? [];
+  const expensesMissing = money.failed && money.transactions === null;
   const currentMonth = monthKey().slice(0, 7);
   const monthExpenses = transactions.filter((item) => item.category.type === 'expense' && item.transaction_date.startsWith(currentMonth));
   const spent = monthExpenses.reduce((sum, item) => sum + item.amount, 0);
-  const remaining = budgetLimit != null ? budgetLimit - spent : 0;
+  // Whole sen, so a budget that is exactly used up leaves 0 and not -0.000000000000004.
+  const remaining = budgetLimit != null ? (Math.round(budgetLimit * 100) - Math.round(spent * 100)) / 100 : 0;
   const pctSpent = budgetLimit && budgetLimit > 0 ? Math.min(100, (spent / budgetLimit) * 100) : 0;
   const topGoal = goals[0];
   const topGoalMetrics = topGoal ? getSavingsMetrics(topGoal.current_amount, topGoal.target_amount) : null;
@@ -86,7 +116,16 @@ export default function HomeScreen() {
 
         {/* Budget card */}
         <View style={cardStyle}>
-          {budgetLimit == null ? (
+          {!budgetLoaded && money.failed ? (
+            <View style={{ alignItems: 'center', gap: 8, paddingVertical: 8 }}>
+              <Text accessibilityRole="alert" style={{ fontSize: 13, fontFamily: authFont.regular, color: authColors.error, textAlign: 'center' }}>
+                Could not load this budget month. Check your connection and try again.
+              </Text>
+              <Pressable accessibilityRole="button" onPress={() => void load()} style={secondaryBtn}>
+                <Text style={secondaryBtnText}>Retry</Text>
+              </Pressable>
+            </View>
+          ) : budgetLimit == null ? (
             <View style={{ alignItems: 'center', gap: 8, paddingVertical: 8 }}>
               <Text style={{ fontSize: 16, fontFamily: authFont.semibold, color: authColors.onSurface }}>Set your monthly budget</Text>
               <Text style={{ fontSize: 13, fontFamily: authFont.regular, color: authColors.onSurfaceVariant, textAlign: 'center' }}>
@@ -132,6 +171,12 @@ export default function HomeScreen() {
               </View>
             </>
           )}
+          {budgetLoaded && money.failed ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 }}>
+              <Text accessibilityRole="alert" style={{ flex: 1, fontSize: 12, fontFamily: authFont.regular, color: authColors.error }}>Could not refresh. These figures may be out of date.</Text>
+              <Pressable accessibilityRole="button" hitSlop={10} onPress={() => void load()}><Text style={secondaryBtnText}>Retry</Text></Pressable>
+            </View>
+          ) : null}
         </View>
 
         {/* Quick actions */}
@@ -152,10 +197,10 @@ export default function HomeScreen() {
           <View style={{ alignItems: 'center', paddingVertical: 8 }}>
             <View style={{ width: 150, height: 150, borderRadius: 75, borderWidth: 14, borderColor: authColors.surfaceContainerHigh, alignItems: 'center', justifyContent: 'center' }}>
               <Text style={{ fontSize: 12, fontFamily: authFont.regular, color: authColors.onSurfaceVariant }}>Total</Text>
-              <Text style={{ fontSize: 22, fontFamily: authFont.bold, color: authColors.onSurface }}>{rm(spent)}</Text>
+              <Text style={{ fontSize: 22, fontFamily: authFont.bold, color: authColors.onSurface }}>{expensesMissing ? '–' : rm(spent)}</Text>
             </View>
             <Text style={{ fontSize: 13, fontFamily: authFont.regular, color: authColors.onSurfaceVariant, marginTop: 12, textAlign: 'center' }}>
-              {monthExpenses.length ? `${monthExpenses.length} expenses recorded this month.` : 'No expenses yet this month. Your spending breakdown will appear here.'}
+              {expensesMissing ? 'Could not load your expenses.' : monthExpenses.length ? `${monthExpenses.length} expenses recorded this month.` : 'No expenses yet this month. Your spending breakdown will appear here.'}
             </Text>
           </View>
         </View>
@@ -190,7 +235,7 @@ export default function HomeScreen() {
         <View style={cardStyle}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}><Text style={{ fontSize: 18, fontFamily: authFont.bold, color: authColors.onSurface }}>Recent Activity</Text><Pressable onPress={() => router.push('/transactions' as never)}><Text style={{ fontSize: 14, fontFamily: authFont.semibold, color: authColors.primary }}>See all</Text></Pressable></View>
           {transactions.slice(0, 4).map((transaction) => <TransactionRow key={transaction.id} transaction={transaction} onPress={() => router.push({ pathname: '/transactions/[transactionId]', params: { transactionId: transaction.id } } as never)} />)}
-          {!transactions.length ? <Text style={{ paddingVertical: 10, fontSize: 13, fontFamily: authFont.regular, color: authColors.onSurfaceVariant }}>No transactions yet.</Text> : null}
+          {!transactions.length ? <Text style={{ paddingVertical: 10, fontSize: 13, fontFamily: authFont.regular, color: authColors.onSurfaceVariant }}>{expensesMissing ? 'Could not load your transactions.' : 'No transactions yet.'}</Text> : null}
         </View>
       </ScrollView>
     </View>
