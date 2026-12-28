@@ -20,6 +20,27 @@ export function attachmentReferences(data: BackupSourceData) {
   return [...new Map(refs.map(ref => [`${ref.bucket}/${ref.path}`, ref])).values()];
 }
 
+export type FileReference = Pick<BackupAttachment, 'bucket' | 'path'>;
+
+/** `version` is what tells that the record is still the one the user was shown. */
+type RecordOfFile = { id: string | number; text: string; version: Record<string, string> };
+
+/** Every record that uses this file, each in words the user recognises. */
+export function recordsOfFile({ bucket, path }: FileReference, data: BackupSourceData): RecordOfFile[] {
+  if (bucket === 'receipts') {
+    return data.transactions.filter((row) => row.receipt_image_path === path)
+      .map((row) => ({ id: row.id, text: `the receipt photo of "${row.description || 'a transaction'}" (${row.transaction_date})`, version: { updated_at: row.updated_at } }));
+  }
+  if (bucket === 'category-icons') {
+    return data.customCategories.filter((row) => row.icon_image_path === path)
+      .map((row) => ({ id: row.id, text: `the picture of the category "${row.name}"`, version: { name: row.name } }));
+  }
+  return data.reports.filter((row) => row.storage_path === path)
+    .map((row) => ({ id: row.id, text: `the PDF of the report "${row.title || row.period}"`, version: {} }));
+}
+
+export const describeFile = (ref: FileReference, data: BackupSourceData) => recordsOfFile(ref, data)[0]?.text ?? 'a saved file';
+
 export function safeOwnerPath(path: string, userId: string) {
   return path.startsWith(`${userId}/`) && !path.includes('\\') && !path.split('/').some(p => p === '..' || p === '.' || p === '');
 }

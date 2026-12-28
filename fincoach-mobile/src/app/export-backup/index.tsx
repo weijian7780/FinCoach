@@ -1,6 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -9,8 +9,11 @@ import { ExportSheet } from '@/components/export-backup/export-sheet';
 import { AppText as Text } from '@/components/ui/app-text';
 import { appDialog } from '@/components/ui/app-dialog';
 import { authColors, authFont } from '@/constants/auth-theme';
-import { performCloudBackup } from '@/lib/backup-orchestrator';
+import { holdAutomaticBackup, readBlockedBackup, runBackupJob, type BlockedBackup } from '@/lib/backup-activity';
+import { performCloudBackup, removeLostPhotoLinks } from '@/lib/backup-orchestrator';
+import { canUnlink, explainRemovedLinks, explainWaiting, MissingFilesError, UnconfirmedRemovalError, type RemovedLinks, type UnrecoveredFile } from '@/lib/backup-repair';
 import {
+  completeDataExport,
   createDataExport,
   fetchBackups,
   fetchExportSourceData,
@@ -27,9 +30,41 @@ import {
   formatExportBackupError as errorMessage,
   normalizeExportSelection,
 } from '@/lib/export-backup-domain';
-import { removeCachedExport, setCurrentExport, writeCsvExport, writeNamedPdfExport } from '@/lib/export-files';
+import { currentSignIn, finishExport, removeCachedExport, setCurrentExport, writeCsvExport, writeNamedPdfExport, type CurrentGeneratedExport } from '@/lib/export-files';
 import { useAuth } from '@/lib/auth-context';
 import type { BackupRecord, ExportFormat, ExportSelection } from '@/lib/types';
+
+/** `backups` is null until the history was read once. `outdated` means the latest read failed. */
+type History = { userId: string; backups: BackupRecord[] | null; outdated: boolean };
+/** A tap on the switch. `savedAt` is when it was saved, on the clock that stamps profile changes. */
+type AutoBackupChoice = { userId: string; enabled: boolean; savedAt?: string };
+
+/** The export was left behind: the user went to another screen or signed out. */
+class ExportLeftError extends Error {}
+
+/** Asks about one photo that is gone for good. Only a tap on "Remove link" answers yes. */
+function askToUnlink(file: UnrecoveredFile, number: number, total: number): Promise<boolean> {
+  const isReceipt = file.bucket === 'receipts';
+  const what = file.record[0].toUpperCase() + file.record.slice(1);
+  return appDialog.open(
+    isReceipt ? 'Remove the link to this photo?' : 'Remove the link to this picture?',
+    `${what} is gone, and none of your backups holds a copy.\n\n${isReceipt
+      ? 'You can remove only the link to the photo. The transaction, its amount and its receipt items stay. Or keep the link and scan the receipt again from the transaction.'
+      : 'You can remove only the link to the picture. The category stays and shows its normal icon. Or keep the link and choose another picture for it.'
+    }\n\n${total > 1
+      ? `This is question ${number} of ${total}. No link is removed unless you agree to all of them, because a new backup needs every file to be solved.`
+      : 'No new backup can be made until this is solved.'}`,
+    [{ text: 'Keep link', style: 'cancel' }, { text: 'Remove link', style: 'destructive' }],
+  );
+}
+
+/** The backup did not finish after the user had agreed to let go of lost photos. Tells first what
+ * happened to those links, because that part is not undone. */
+function unfinishedAfterRemoval(links: RemovedLinks, cause: unknown) {
+  const reason = cause instanceof UnconfirmedRemovalError ? '' : errorMessage(cause);
+  const why = !reason || /network request failed|failed to fetch|timed? ?out|aborted/i.test(reason) ? 'Check your connection and try again.' : reason;
+  return new Error(`${explainRemovedLinks(links)} The backup could not finish. ${why}`);
+}
 
 export default function ExportBackupScreen() {
   const insets = useSafeAreaInsets();
@@ -39,24 +74,34 @@ export default function ExportBackupScreen() {
   const [generating, setGenerating] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [autoBackup, setAutoBackup] = useState(profile?.auto_backup_enabled ?? true);
-  const [backups, setBackups] = useState<BackupRecord[]>([]);
-  const generatingRef = useRef(false);
+  const [history, setHistory] = useState<History | null>(null);
+  // Goes up with every read of the history. Only the newest one may change the screen.
+  const historyRead = useRef(0);
+  const [blocked, setBlocked] = useState<BlockedBackup | null>(null);
+  const isInView = useRef(false);
+  const runningExport = useRef<object | null>(null);
   const backingUpRef = useRef(false);
   // Switch taps are saved one at a time, and only the newest tap is written.
   const preferenceQueue = useRef<Promise<void>>(Promise.resolve());
   const preferenceTap = useRef(0);
-  const preferenceSaving = useRef(0);
-  // What the server last confirmed, in case the profile refresh after a save fails.
-  const savedPreference = useRef<{ userId: string; enabled: boolean } | null>(null);
+  // The last confirmed save, for when a newer tap cannot be saved.
+  const savedChoice = useRef<AutoBackupChoice | null>(null);
+  const [choice, setChoice] = useState<AutoBackupChoice | null>(null);
 
-  const serverPreference = useCallback(() => {
-    const saved = savedPreference.current;
-    return saved && saved.userId === userId ? saved.enabled : profile?.auto_backup_enabled ?? true;
-  }, [profile, userId]);
+  // A tap shows at once and counts until the reloaded profile includes it. From then on the
+  // profile decides again, so a later change on another phone is shown too.
+  const isSaved = choice?.savedAt !== undefined && profile?.id === choice.userId && (
+    profile.auto_backup_enabled === choice.enabled || Date.parse(profile.updated_at) > Date.parse(choice.savedAt)
+  );
+  if (choice && (choice.userId !== userId || isSaved)) setChoice(null);
+  const autoBackup = choice?.enabled ?? profile?.auto_backup_enabled ?? true;
+
+  // An export belongs to this visit of this account.
+  useEffect(() => () => { runningExport.current = null; }, [userId]);
 
   const load = useCallback(async (refresh = false) => {
     if (!userId) return;
+    const read = ++historyRead.current;
     if (refresh) setRefreshing(true);
     try {
       // Cleanup is maintenance: if it fails, the user's real backup history must still load.
@@ -65,16 +110,24 @@ export default function ExportBackupScreen() {
       } catch (error) {
         console.warn('Unfinished export and backup records could not be cleaned up yet.', error);
       }
-      setBackups(await fetchBackups(userId, 20));
-      if (!preferenceSaving.current) setAutoBackup(serverPreference());
+      const waiting = await readBlockedBackup(userId);
+      if (read === historyRead.current) setBlocked(waiting);
+      const latest = await fetchBackups(userId, 20);
+      if (read === historyRead.current) setHistory({ userId, backups: latest, outdated: false });
     } catch (error) {
-      if (!refresh) console.warn('Export and backup history could not be loaded.', error);
+      console.warn('Export and backup history could not be loaded.', error);
+      if (read !== historyRead.current) return;
+      setHistory((current) => ({ userId, backups: current?.userId === userId ? current.backups : null, outdated: true }));
     } finally {
-      setRefreshing(false);
+      if (read === historyRead.current) setRefreshing(false);
     }
-  }, [serverPreference, userId]);
+  }, [userId]);
 
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    isInView.current = true;
+    void load();
+    return () => { isInView.current = false; };
+  }, [load]));
 
   const initialSelection = useMemo<ExportSelection>(() => {
     // Worked out each time the sheet opens, so an app left open into a new month starts on that month.
@@ -86,36 +139,48 @@ export default function ExportBackupScreen() {
       contents: ['transaction', 'budget', 'savings'],
     };
   }, [sheetFormat]);
-  const lastBackup = backups.find((backup) => backup.status === 'completed');
+  const shown = history?.userId === userId ? history : null;
+  const lastBackup = shown?.backups?.find((backup) => backup.status === 'completed');
+  const lastBackupText = lastBackup
+    ? `Last backup: ${formatBackupDate(lastBackup.completed_at ?? lastBackup.created_at)}${shown?.outdated ? ' (could not be refreshed)' : ''}`
+    : !shown ? 'Checking your last backup…'
+      : shown.outdated ? 'Your last backup could not be checked. Pull down to try again.'
+        : 'No completed cloud backup yet.';
+  const blockedText = blocked && autoBackup ? `\n${explainWaiting(blocked)}` : '';
 
   async function generateExport(chosen: ExportSelection) {
     // A ref, not state, so a fast second tap is blocked before the next render.
-    if (!userId || generatingRef.current) return;
-    generatingRef.current = true;
+    if (!userId || runningExport.current) return;
+    const running = {};
+    runningExport.current = running;
     setGenerating(true);
+    const signIn = currentSignIn();
+    // Once the user has left, this export may only clean up its own file and record.
+    const isWanted = () => runningExport.current === running && currentSignIn() === signIn;
+    const stopIfLeft = () => { if (!isWanted()) throw new ExportLeftError(); };
     const selection = normalizeExportSelection(chosen);
     let exportId: string | null = null;
     let generatedUri: string | null = null;
+    let held: CurrentGeneratedExport;
     try {
       const fileName = createExportFileName(selection);
       const record = await createDataExport(userId, selection, fileName);
       exportId = record.id;
+      stopIfLeft();
       await saveExportContents(record.id, selection.contents);
       await updateDataExport(record.id, userId, { status: 'processing' });
       const source = await fetchExportSourceData(userId, selection);
+      stopIfLeft();
+      const job = { ownerId: userId, exportId: record.id };
       const generated = selection.format === 'csv'
-        ? writeCsvExport(fileName, buildExportCsv(source, selection))
-        : await writeNamedPdfExport(fileName, buildExportHtml(source, selection));
+        ? writeCsvExport(job, fileName, buildExportCsv(source, selection))
+        : await writeNamedPdfExport(job, fileName, buildExportHtml(source, selection));
       generatedUri = generated.uri;
-      await updateDataExport(record.id, userId, {
-        status: 'completed',
-        file_size_bytes: generated.size,
-        completed_at: new Date().toISOString(),
-      });
-      setCurrentExport({ ...generated, fileName, format: selection.format, ownerId: userId });
-      generatedUri = null;
-      setSheetFormat(null);
-      router.push('/export-backup/success' as never);
+      stopIfLeft();
+      await completeDataExport(record.id, userId, generated.size);
+      stopIfLeft();
+      held = { ...generated, ...job, fileName, format: selection.format };
+      setCurrentExport(held);
     } catch (error) {
       // A file of financial data must not stay in the cache when the export did not finish.
       if (generatedUri) {
@@ -125,11 +190,56 @@ export default function ExportBackupScreen() {
           console.warn('An unfinished export file could not be removed from the cache.', removeError);
         }
       }
+      // Changes nothing when the export was already recorded as completed.
       if (exportId) await updateDataExport(exportId, userId, { status: 'failed' }).catch(() => undefined);
-      appDialog.open('Export failed', errorMessage(error));
+      if (isWanted()) appDialog.open('Export failed', errorMessage(error));
+      return;
     } finally {
-      generatingRef.current = false;
-      setGenerating(false);
+      if (runningExport.current === running) {
+        runningExport.current = null;
+        setGenerating(false);
+      }
+    }
+    setSheetFormat(null);
+    try {
+      router.push('/export-backup/success' as never);
+    } catch (error) {
+      // The export itself worked and stays recorded as completed; only its page did not open.
+      console.warn('The export page could not be opened.', error);
+      finishExport(held);
+      appDialog.open('Export could not be opened', 'Your export was created, but its page did not open, so the temporary file was removed. Please generate the export again.');
+    }
+  }
+
+  /** Backs up. When only lost photos stand in the way, it asks about each of them, and removes the
+   * links after the last yes. Null when the user keeps one and so nothing was removed. When it fails
+   * after a yes, the error tells which links are gone. The next try asks only about the others. */
+  async function backUpAskingAboutLostPhotos(owner: string, isSameSignIn: () => boolean): Promise<BackupRecord | null> {
+    // Null until the user has agreed to something.
+    let links: RemovedLinks | null = null;
+    for (;;) {
+      try {
+        return await performCloudBackup(owner, 'manual');
+      } catch (error) {
+        const files = error instanceof MissingFilesError ? error.files : [];
+        // The question belongs to this screen. Elsewhere the message alone explains it.
+        const canAsk = () => isInView.current && isSameSignIn();
+        // Another missing file would still block the backup, so letting go of a photo gains nothing.
+        if (!files.length || !files.every(canUnlink) || !canAsk()) throw links ? unfinishedAfterRemoval(links, error) : error;
+        const before: number = links?.removed ?? 0;
+        const total = before + files.length;
+        for (const [index, file] of files.entries()) {
+          if (await askToUnlink(file, index + 1, files.length) && canAsk()) continue;
+          if (!before) return null;
+          throw unfinishedAfterRemoval({ removed: before, unknown: 0, total }, new Error('Another missing photo still needs your answer.'));
+        }
+        links = { removed: before, unknown: 0, total };
+        // When something changed meanwhile, nothing is removed and the next try shows what is left.
+        const result = await runBackupJob(owner, () => removeLostPhotoLinks(owner, files))
+          .catch((failure: unknown) => ({ removed: 0, unknown: 0, failure }));
+        links = { removed: before + result.removed, unknown: result.unknown, total };
+        if (result.failure) throw unfinishedAfterRemoval(links, result.failure);
+      }
     }
   }
 
@@ -138,12 +248,20 @@ export default function ExportBackupScreen() {
     if (!userId || backingUpRef.current) return;
     backingUpRef.current = true;
     setBackingUp(true);
+    const signIn = currentSignIn();
+    const isSameSignIn = () => currentSignIn() === signIn;
     try {
-      await performCloudBackup(userId, 'manual');
+      const completed = await backUpAskingAboutLostPhotos(userId, isSameSignIn);
+      if (!completed || !isSameSignIn()) return;
+      // Shown even when the history cannot be read again right now.
+      setHistory((current) => {
+        const known = current?.userId === userId ? current : { backups: null, outdated: true };
+        return { ...known, userId, backups: [completed, ...(known.backups ?? []).filter((backup) => backup.id !== completed.id)] };
+      });
       await load(true);
-      appDialog.open('Backup completed', 'Your financial records and attached receipts, reports and category images were saved to your private cloud backup.');
+      if (isSameSignIn()) appDialog.open('Backup completed', 'Your financial records and attached receipts, reports and category images were saved to your private cloud backup.');
     } catch (error) {
-      appDialog.open('Backup failed', errorMessage(error));
+      if (isSameSignIn()) appDialog.open('Backup failed', errorMessage(error));
     } finally {
       backingUpRef.current = false;
       setBackingUp(false);
@@ -154,17 +272,20 @@ export default function ExportBackupScreen() {
     if (!userId) return;
     const owner = userId;
     const tap = ++preferenceTap.current;
-    preferenceSaving.current += 1;
-    setAutoBackup(enabled);
+    // "Off" counts from the tap on, also for a backup that is about to start.
+    const release = enabled ? null : holdAutomaticBackup(owner);
+    setChoice({ userId: owner, enabled });
     preferenceQueue.current = preferenceQueue.current.then(async () => {
       // A newer tap is waiting, so this older choice is never written.
       if (tap !== preferenceTap.current) return;
       try {
+        const savedAt = new Date().toISOString();
         const saved = await updateAutoBackupEnabled(owner, enabled);
-        savedPreference.current = { userId: owner, enabled: saved };
+        savedChoice.current = { userId: owner, enabled: saved, savedAt };
+        if (tap === preferenceTap.current) setChoice(savedChoice.current);
       } catch (error) {
         if (tap === preferenceTap.current) {
-          setAutoBackup(serverPreference());
+          setChoice(savedChoice.current);
           appDialog.open('Could not update preference', errorMessage(error));
         }
         return;
@@ -175,9 +296,7 @@ export default function ExportBackupScreen() {
       } catch (error) {
         console.warn('The saved backup preference could not be reloaded.', error);
       }
-    }).finally(() => {
-      preferenceSaving.current -= 1;
-    });
+    }).finally(() => release?.());
   }
 
   return (
@@ -203,10 +322,10 @@ export default function ExportBackupScreen() {
             <Text style={styles.cardTitle}>Auto-backup to cloud</Text>
             <Text style={styles.cardDescription}>Checks for a daily backup when you sign in or reopen the app.</Text>
           </View>
-          <Switch value={autoBackup} onValueChange={(enabled) => void changeAutoBackup(enabled)} trackColor={{ false: authColors.surfaceContainerHigh, true: authColors.primary }} thumbColor="#ffffff" />
+          <Switch value={autoBackup} onValueChange={changeAutoBackup} trackColor={{ false: authColors.surfaceContainerHigh, true: authColors.primary }} thumbColor="#ffffff" />
         </View>
         <Text style={styles.lastBackup}>
-          {lastBackup ? `Last backup: ${formatBackupDate(lastBackup.completed_at ?? lastBackup.created_at)}` : 'No completed cloud backup yet.'}
+          {lastBackupText}{blockedText}
         </Text>
         <ActionCard icon="backup" title="Back up now" description="Create a full manual backup of your current FinCoach data." loading={backingUp} disabled={backingUp} onPress={() => void createManualBackup()} />
         <ActionCard icon="restore" title="Restore from backup" description="Review, restore, or delete your available cloud backups." onPress={() => router.push('/export-backup/restore' as never)} />

@@ -1,6 +1,6 @@
 import * as Crypto from 'expo-crypto';
 import { decode } from 'base64-arraybuffer';
-import { attachmentReferences, backupAttachmentExtensions, safeOwnerPath } from './backup-v2-domain';
+import { attachmentReferences, backupAttachmentExtensions, describeFile, safeOwnerPath } from './backup-v2-domain';
 import { defaultExportBackupClient, type ExportBackupDataClient } from './export-backup';
 import type { BackupAttachment, BackupSourceData, FinancialBackupDocumentV2 } from './types';
 
@@ -37,12 +37,31 @@ export function isMissingFileError(error: unknown) {
   return String(statusCode) === '404' && /object not found/i.test(String(message));
 }
 
-async function downloaded(bucket: string, path: string, client: ExportBackupDataClient) {
-  const result = await client.storage.from(bucket).download(path);
-  if (result.error || !result.data) {
-    const message = `Required attachment is unavailable: ${bucket}/${path}`;
-    throw isMissingFileError(result.error) ? new MissingAttachmentError(message) : new Error(message);
+/** The server answered and said no: missing rights, or a login that has ended ("Bucket not found").
+ * A lost connection never looks like this. */
+export function isRefusedError(error: unknown) {
+  const { code, statusCode, message } = (error ?? {}) as { code?: unknown; statusCode?: unknown; message?: unknown };
+  return ['401', '403'].includes(String(statusCode)) || ['42501', 'PGRST301'].includes(String(code))
+    || /row-level security|bucket not found|jwt/i.test(String(message));
+}
+
+/** The server did not let the app read a file. */
+export class RefusedFileError extends Error {
+  constructor(public readonly what: string) {
+    super(`The server did not allow FinCoach to read ${what}. Sign out and in again, then try again.`);
   }
+}
+
+/** Why a stored file could not be read, for the user. `what` names it, such as: the receipt photo of "Lunch". */
+export function unreadableFileError(error: unknown, what: string) {
+  if (isMissingFileError(error)) return new MissingAttachmentError(`FinCoach could not find ${what}.`);
+  if (isRefusedError(error)) return new RefusedFileError(what);
+  return new Error(`FinCoach could not read ${what}. Check your connection and try again.`);
+}
+
+async function downloaded(bucket: string, path: string, client: ExportBackupDataClient, what: string) {
+  const result = await client.storage.from(bucket).download(path);
+  if (result.error || !result.data) throw unreadableFileError(result.error, what);
   return result.data as Blob;
 }
 
@@ -84,7 +103,8 @@ export async function captureBackupAttachments(userId: string, backupId: string,
   try {
     for (const ref of attachmentReferences(source)) {
       if (!safeOwnerPath(ref.path, userId)) throw new Error('Attachment owner mismatch.');
-      const blob = await downloaded(ref.bucket, ref.path, client);
+      const what = describeFile(ref, source);
+      const blob = await downloaded(ref.bucket, ref.path, client, what);
       const bytes = await blobBytes(blob);
       const contentType = attachmentContentType(blob.type, bytes);
       if (!Object.prototype.hasOwnProperty.call(mimeExtensions, contentType) || !bytes.byteLength) throw new Error('Unsupported or empty backup attachment.');
@@ -94,7 +114,7 @@ export async function captureBackupAttachments(userId: string, backupId: string,
       if (result.error) throw result.error;
       manifest.push({ ...ref, backupPath, contentType, size: bytes.byteLength, checksumSha256 });
       // Verify the actual stored copy before allowing the backup to complete.
-      const stored = await downloaded('financial-backups', backupPath, client);
+      const stored = await downloaded('financial-backups', backupPath, client, `the new copy of ${what}`);
       const storedBytes = await blobBytes(stored);
       if (storedBytes.byteLength !== bytes.byteLength || await digest(storedBytes) !== checksumSha256) throw new Error('Attachment copy verification failed.');
     }
@@ -107,11 +127,29 @@ export async function captureBackupAttachments(userId: string, backupId: string,
 
 export type RestoredAttachmentPath = { bucket: BackupAttachment['bucket']; path: string; restoredPath: string };
 
+/** Restoring the same backup again would leave one more copy of each report PDF every time, because
+ * older coach messages keep the earlier ones in use. So the PDF this backup restored before is used
+ * again, if the same report still has it and its bytes are still the saved ones. */
+async function reportAlreadyRestored(asset: BackupAttachment, backupId: string, document: FinancialBackupDocumentV2,
+  current: BackupSourceData | null, client: ExportBackupDataClient, digest: (bytes: ArrayBuffer) => Promise<string>) {
+  if (asset.bucket !== 'financial-reports') return null;
+  const saved = document.data.reports.find((report) => report.storage_path === asset.path);
+  const path = current?.reports.find((report) => report.id === saved?.id && report.report_key === saved?.report_key)?.storage_path;
+  if (!path?.startsWith(`${document.userId}/restored/${backupId}/`) || !safeOwnerPath(path, document.userId)) return null;
+  try {
+    const bytes = await blobBytes(await downloaded(asset.bucket, path, client, 'this PDF'));
+    return bytes.byteLength === asset.size && await digest(bytes) === asset.checksumSha256 ? path : null;
+  } catch {
+    return null; // Not usable, so a new copy is made as usual.
+  }
+}
+
 /** Every copy is downloaded and hashed before any financial rows are replaced.
  * Existing source objects are never overwritten; recovery uses new owned paths. */
 export async function prepareRestoreAttachments(backupId: string, document: FinancialBackupDocumentV2,
   client: ExportBackupDataClient = defaultExportBackupClient,
-  digest: (bytes: ArrayBuffer) => Promise<string> = hashAttachment) {
+  digest: (bytes: ArrayBuffer) => Promise<string> = hashAttachment,
+  current: BackupSourceData | null = null) {
   // Separate attempts must never clean up objects committed by another restore.
   const attemptId = Crypto.randomUUID();
   const paths: RestoredAttachmentPath[] = [];
@@ -122,7 +160,14 @@ export async function prepareRestoreAttachments(backupId: string, document: Fina
   try {
     // Read and verify each immutable copy, then upload into the recovery namespace.
     for (const [index, asset] of document.attachments.entries()) {
-      const blob = await downloaded('financial-backups', asset.backupPath, client);
+      const restoredBefore = await reportAlreadyRestored(asset, backupId, document, current, client, digest);
+      if (restoredBefore) {
+        // Not in `created`: a failed restore must never remove a file that is in use now.
+        paths.push({ bucket: asset.bucket, path: asset.path, restoredPath: restoredBefore });
+        continue;
+      }
+      const what = describeFile(asset, document.data);
+      const blob = await downloaded('financial-backups', asset.backupPath, client, `the saved copy of ${what}`);
       const bytes = await blobBytes(blob);
       if (bytes.byteLength !== asset.size || await digest(bytes) !== asset.checksumSha256) throw new Error('Backup attachment checksum or size mismatch.');
       const extension = Object.prototype.hasOwnProperty.call(mimeExtensions, asset.contentType) ? mimeExtensions[asset.contentType] : null;
@@ -137,7 +182,7 @@ export async function prepareRestoreAttachments(backupId: string, document: Fina
         const result = await client.storage.from(asset.bucket).upload(restoredPath, bytes, { contentType: asset.contentType, upsert: false });
         if (result.error) throw result.error;
         created.push(ref);
-        const uploaded = await blobBytes(await downloaded(asset.bucket, restoredPath, client));
+        const uploaded = await blobBytes(await downloaded(asset.bucket, restoredPath, client, `the restored copy of ${what}`));
         if (uploaded.byteLength !== asset.size || await digest(uploaded) !== asset.checksumSha256) throw new Error('Recovered attachment verification failed.');
       }
       paths.push(ref);

@@ -365,6 +365,9 @@ export function createBackupObjectPath(
   return `${userId}/${type}/${createdAt.toISOString().replace(/[:.]/g, '-')}-${backupId}.json`;
 }
 
+/** Marks a backup whose files are being removed, so no list offers it any more. */
+export const DELETION_PENDING = 'Deletion pending';
+
 export function selectAutomaticBackupsForDeletion(records: BackupRecord[], keep = 5) {
   return records
     .filter((record) => record.backup_type === 'automatic' && record.status === 'completed')

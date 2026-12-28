@@ -10,24 +10,27 @@ import { appDialog } from '@/components/ui/app-dialog';
 import { authColors, authFont } from '@/constants/auth-theme';
 import { useAuth } from '@/lib/auth-context';
 import { formatExportBackupError } from '@/lib/export-backup-domain';
-import { clearCurrentExport, getCurrentExport, shareExportFile } from '@/lib/export-files';
+import { finishExport, getCurrentExport, isExportHeld, shareExportFile } from '@/lib/export-files';
 
 export default function ExportSuccessScreen() {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const navigation = useNavigation();
   // Only the account that made the export may see or share it.
-  const file = getCurrentExport(session?.user.id ?? null);
+  const ownerId = session?.user.id ?? null;
+  // This screen belongs to the export it was opened for, never to a newer one.
+  const [opened] = useState(() => getCurrentExport(ownerId));
+  const file = opened && opened.ownerId === ownerId && isExportHeld(opened) ? opened : null;
   const [sharing, setSharing] = useState(false);
 
   // Leaving this screen any way (Done, Android Back, swipe) deletes the temporary file.
-  useEffect(() => navigation.addListener('beforeRemove', () => clearCurrentExport()), [navigation]);
+  useEffect(() => navigation.addListener('beforeRemove', () => finishExport(opened)), [navigation, opened]);
 
   async function share() {
     if (!file || sharing) return;
     setSharing(true);
     try {
-      await shareExportFile(file);
+      await shareExportFile(file, undefined, () => isExportHeld(file));
     } catch (error) {
       appDialog.open('Could not share export', formatExportBackupError(error, 'Sharing failed.'));
     } finally {
@@ -36,7 +39,7 @@ export default function ExportSuccessScreen() {
   }
 
   function done() {
-    clearCurrentExport();
+    finishExport(opened);
     // Going back avoids stacking a second Export & Backup screen.
     if (router.canGoBack()) router.back();
     else router.replace('/export-backup' as never);

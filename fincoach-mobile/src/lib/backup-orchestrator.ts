@@ -1,8 +1,10 @@
 import Constants from 'expo-constants';
 import * as Crypto from 'expo-crypto';
 
+import { BackupBusyError, forgetBlockedBackup, isAutomaticBackupHeld, rememberBlockedBackup, runBackupJob, trackRunningBackup } from '@/lib/backup-activity';
 import {
   createBackupObjectPath,
+  DELETION_PENDING,
   isDefinitiveDatabaseError,
   selectAutomaticBackupsForDeletion,
   serializeBackupDocument,
@@ -35,9 +37,11 @@ import {
   captureBackupAttachments,
   isMissingFileError,
   MissingAttachmentError,
+  RefusedFileError,
   removeBackupAttachmentCopies,
 } from './backup-attachments';
-import { repairFileLinks } from './backup-repair';
+import { canUnlink, MissingFilesError, repairFileLinks, UnconfirmedRemovalError, unlinkLostFile, type UnrecoveredFile } from './backup-repair';
+import { lateCopies } from './unseen-saves';
 
 type BackupUpdates = Partial<BackupRecord>;
 
@@ -57,7 +61,10 @@ export type BackupOrchestratorDependencies = {
   cleanupAttachments?: (userId: string, backupId: string) => Promise<void>;
   removeUploadedObject?: (path: string) => Promise<void>;
   reconcileStale?: (userId: string, cutoffIso: string) => Promise<void>;
-  repairAttachments?: (userId: string) => Promise<boolean>;
+  repairAttachments?: (userId: string) => Promise<UnrecoveredFile[]>;
+  /** Transactions the user deleted that a slow save has added again. */
+  findLateCopies?: (userId: string, transactions: BackupSourceData['transactions']) => Promise<unknown[]>;
+  removeLateCopies?: (userId: string) => Promise<unknown>;
 };
 
 const defaultDependencies: BackupOrchestratorDependencies = {
@@ -78,7 +85,20 @@ const defaultDependencies: BackupOrchestratorDependencies = {
   removeUploadedObject: removeBackupObject,
   reconcileStale: reconcileStaleRecords,
   repairAttachments: repairMissingAttachments,
+  findLateCopies: lateCopies,
+  // Loading the full list removes them, but keeps one that somebody has edited since.
+  removeLateCopies: async (userId) => (await import('./transactions')).fetchTransactions(userId),
 };
+
+/** The backup would save a transaction the user has deleted, and restoring it would bring it back. */
+class LateCopyError extends Error {
+  constructor() {
+    super('A transaction you deleted is still being removed. Your earlier backups were not changed. Please try again in a moment.');
+  }
+}
+
+/** The user switched automatic backup off before this one had started. */
+class AutomaticBackupOffError extends Error {}
 
 function backupFileName(type: BackupType, date: Date) {
   const stamp = date.toISOString().replace(/[:.]/g, '-');
@@ -89,7 +109,8 @@ function exactArrayBuffer(bytes: Uint8Array) {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
-/** Repairs records that point to a file that is gone. True when nothing is missing any more. */
+/** Puts back the files that records point to but that are gone. Returns the ones that are still
+ * missing. The records themselves are never changed. */
 export async function repairMissingAttachments(userId: string) {
   return repairFileLinks(userId, {
     source: await fetchBackupSourceData(userId),
@@ -99,33 +120,104 @@ export async function repairMissingAttachments(userId: string) {
       try {
         blob = await downloadBackupObject(record.storage_path!);
       } catch (error) {
-        if (isMissingFileError(error)) return null;
+        if (isMissingFileError(error)) return 'unlisted';
         throw error;
       }
-      // A damaged backup is skipped, so it cannot block the repair.
-      return downloadAndValidateBackup(record, userId, undefined, blob).catch(() => null);
+      // Reading can fail for a moment. A text that was read but does not check out stays that way.
+      try {
+        await readBackupText(blob);
+      } catch {
+        return 'unreadable';
+      }
+      return downloadAndValidateBackup(record, userId, undefined, blob).catch(() => 'unlisted' as const);
     },
   });
 }
 
-export async function performCloudBackup(
+/** Removes the links to lost photos that the user has just agreed to, one by one, but only when a
+ * complete backup is possible afterwards. The questions may have been open for a long time, so
+ * everything is checked again first: a copy that turned up is put back, and any file that is new,
+ * changed or not solved by this stops it, and then nothing is removed. A failure in between stops
+ * the rest but undoes nothing. The result counts only the removals that are certain, and `unknown`
+ * those that could not be checked. */
+export async function removeLostPhotoLinks(userId: string, agreed: UnrecoveredFile[]) {
+  const result: { removed: number; unknown: number; failure?: unknown } = { removed: 0, unknown: 0 };
+  const identity = ({ bucket, path, recordId, version }: UnrecoveredFile) => JSON.stringify([bucket, path, recordId, version]);
+  const known = new Set(agreed.map(identity));
+  try {
+    const missing = await repairMissingAttachments(userId);
+    if (!missing.every((file) => canUnlink(file) && known.has(identity(file)))) return result;
+    for (const file of missing) if (await unlinkLostFile(userId, file)) result.removed += 1;
+  } catch (error) {
+    result.failure = error;
+    if (error instanceof UnconfirmedRemovalError) result.unknown = 1;
+  }
+  return result;
+}
+
+/** Makes one full backup. Refused while another backup, restore or deletion of this account runs. */
+export function performCloudBackup(
   userId: string,
   type: BackupType,
   dependencies: BackupOrchestratorDependencies = defaultDependencies,
 ) {
+  return runBackupJob(userId, async () => {
+    const completed = await attemptTwice(userId, type, dependencies);
+    // Whatever stood in the way is solved, also for the automatic backup.
+    await forgetBlockedBackup(userId);
+    automaticBackupFailedAt.delete(userId);
+    return completed;
+  });
+}
+
+async function attemptTwice(userId: string, type: BackupType, dependencies: BackupOrchestratorDependencies) {
   try {
     return await attemptCloudBackup(userId, type, dependencies);
   } catch (error) {
-    // One missing photo must not block every later backup. Repair the records that
-    // point to it, then try once more with a fresh copy of the data.
-    if (!(error instanceof MissingAttachmentError)) throw error;
-    const repaired = await dependencies.repairAttachments?.(userId).catch((repairError) => {
-      console.warn('Missing files could not be repaired yet.', repairError);
-      return false;
-    });
-    if (!repaired) throw error;
+    // Clear up what stood in the way, then try once more with a fresh copy of the data.
+    if (error instanceof LateCopyError) {
+      await dependencies.removeLateCopies?.(userId)
+        .catch((cause) => console.warn('A deleted transaction could not be removed yet.', cause));
+    } else if (error instanceof MissingAttachmentError) {
+      await recoverMissingFiles(userId, dependencies, error);
+    } else {
+      throw error;
+    }
     return attemptCloudBackup(userId, type, dependencies);
   }
+}
+
+/** Throws when a file stays missing. The backup then waits, because saving without the file would
+ * mean cutting it loose from its record without the user knowing. */
+async function recoverMissingFiles(userId: string, dependencies: BackupOrchestratorDependencies, original: Error) {
+  const unrecovered = await dependencies.repairAttachments?.(userId).catch((cause) => {
+    console.warn('Missing files could not be repaired yet.', cause);
+    return null;
+  });
+  if (!unrecovered) throw original;
+  if (unrecovered.length) throw new MissingFilesError(unrecovered);
+}
+
+/** An automatic backup starts only while the switch is on, also when it was just tapped off. */
+async function isAutomaticBackupOn(userId: string, dependencies: BackupOrchestratorDependencies) {
+  return !isAutomaticBackupHeld(userId) && await dependencies.fetchAutoBackupEnabled(userId) && !isAutomaticBackupHeld(userId);
+}
+
+const cleanupWarning = 'Backup completed. Older backup cleanup will retry later.';
+
+/** Keeps the newest five automatic backups. One that cannot be removed never stops the others.
+ * Returns true when nothing is left to remove. */
+async function removeOldAutomaticBackups(history: BackupRecord[], dependencies: BackupOrchestratorDependencies) {
+  let finished = !history.some((record) => record.cleanup_warning === DELETION_PENDING);
+  for (const old of selectAutomaticBackupsForDeletion(history)) {
+    try {
+      await dependencies.deleteBackup(old);
+    } catch (error) {
+      finished = false;
+      console.warn('An older backup could not be removed yet.', error);
+    }
+  }
+  return finished;
 }
 
 async function attemptCloudBackup(
@@ -133,18 +225,23 @@ async function attemptCloudBackup(
   type: BackupType,
   dependencies: BackupOrchestratorDependencies,
 ) {
+  // Asked as late as possible: the checks before this can take a while.
+  if (type === 'automatic' && !await isAutomaticBackupOn(userId, dependencies)) throw new AutomaticBackupOffError();
   const createdAt = dependencies.now();
   const record = await dependencies.createBackupRecord(
     userId,
     type,
     backupFileName(type, createdAt),
   );
+  const stopTracking = trackRunningBackup(record.id);
   let completionAttempted = false;
   let uploadedPath: string | null = null;
 
   try {
     await dependencies.updateBackupRecord(record.id, userId, { status: 'processing' });
     const source = await dependencies.fetchBackupSourceData(userId, record.id);
+    // The server accepts only its own full copy, so a late copy cannot be left out of it here.
+    if ((await dependencies.findLateCopies?.(userId, source.transactions))?.length) throw new LateCopyError();
     const canonical = JSON.parse(serializeBackupDocument(
       userId,
       dependencies.appVersion,
@@ -177,20 +274,13 @@ async function attemptCloudBackup(
     });
 
     if (type === 'automatic') {
-      try {
-      const history = await dependencies.fetchBackups(userId, 100);
-      const retainedHistory = history.some((item) => item.id === completed.id)
-        ? history
-        : [completed, ...history];
-      for (const stale of selectAutomaticBackupsForDeletion(retainedHistory)) {
-        await dependencies.deleteBackup(stale);
-      }
-      } catch (error) {
-        // Retention is maintenance; the new verified backup remains completed.
-        const cleanup_warning = 'Backup completed. Older backup cleanup will retry later.';
-        await dependencies.updateBackupRecord(record.id, userId, { cleanup_warning }).catch(() => undefined);
-        completed.cleanup_warning = cleanup_warning;
-        console.warn(cleanup_warning, error);
+      // Removing old backups is maintenance; the new verified backup stays completed.
+      const cleaned = await dependencies.fetchBackups(userId, 100)
+        .then((history) => removeOldAutomaticBackups(history.some((item) => item.id === completed.id) ? history : [completed, ...history], dependencies))
+        .catch(() => false);
+      if (!cleaned) {
+        await dependencies.updateBackupRecord(record.id, userId, { cleanup_warning: cleanupWarning }).catch(() => undefined);
+        completed.cleanup_warning = cleanupWarning;
       }
     }
     return completed;
@@ -214,6 +304,8 @@ async function attemptCloudBackup(
         .catch(() => undefined);
     }
     throw error;
+  } finally {
+    stopTracking();
   }
 }
 
@@ -280,7 +372,7 @@ export function runEligibleAutomaticBackup(
   if (existing) return existing;
 
   const operation = (async () => {
-    if (!(await dependencies.fetchAutoBackupEnabled(userId))) return null;
+    if (!await isAutomaticBackupOn(userId, dependencies)) return null;
     const now = dependencies.now().getTime();
     await dependencies.reconcileStale?.(userId, new Date(now - staleBackupAgeMs).toISOString())
       .catch((error) => console.warn('Unfinished backup cleanup will retry later.', error));
@@ -296,20 +388,29 @@ export function runEligibleAutomaticBackup(
     );
     if (recent) {
       const latest = history.find(record => record.backup_type === 'automatic' && record.status === 'completed');
-      try {
-        for (const stale of selectAutomaticBackupsForDeletion(history)) await dependencies.deleteBackup(stale);
-        if (latest?.cleanup_warning) await dependencies.updateBackupRecord(latest.id, userId, { cleanup_warning: null });
-      } catch (error) {
-        console.warn('Older backup cleanup will retry on the next foreground check.', error);
-      }
+      await runBackupJob(userId, async () => {
+        const cleaned = await removeOldAutomaticBackups(history, dependencies);
+        // The warning stays until every old backup is really gone.
+        if (latest && cleaned === Boolean(latest.cleanup_warning)) {
+          await dependencies.updateBackupRecord(latest.id, userId, { cleanup_warning: cleaned ? null : cleanupWarning });
+        }
+      }).catch((error) => console.warn('Older backup cleanup will retry on the next foreground check.', error));
       return null;
     }
     try {
-      const completed = await performCloudBackup(userId, 'automatic', dependencies);
-      automaticBackupFailedAt.delete(userId);
-      return completed;
+      return await performCloudBackup(userId, 'automatic', dependencies);
     } catch (error) {
+      // Not a failure: the user is backing up or restoring, or has just switched this off.
+      if (error instanceof BackupBusyError || error instanceof AutomaticBackupOffError) return null;
       automaticBackupFailedAt.set(userId, now);
+      // Trying again later will not solve this, so the backup screen says that the user is needed.
+      const blocking = error instanceof MissingFilesError ? error.files.find((file) => file.reason !== 'unreachable') : undefined;
+      if (blocking) {
+        const { record, reason, gone } = blocking;
+        await rememberBlockedBackup(userId, { record, reason, gone, more: (error as MissingFilesError).files.length - 1 });
+      } else if (error instanceof RefusedFileError) {
+        await rememberBlockedBackup(userId, { record: error.what, reason: 'denied', gone: false, more: 0 });
+      }
       throw error;
     }
   })();
