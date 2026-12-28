@@ -12,7 +12,7 @@ import { authColors, authFont } from '@/constants/auth-theme';
 import { createReminder, deleteReminder, ensureNotificationPreferences, fetchReminder, updateReminder } from '@/lib/alerts';
 import { validateBillReminderInput } from '@/lib/alerts-domain';
 import { useAuth } from '@/lib/auth-context';
-import { todayIsoDate } from '@/lib/savings-domain';
+import { amountText, parseAmount, todayIsoDate } from '@/lib/savings-domain';
 import type { ReminderRecurrence } from '@/lib/types';
 
 const recurrenceOptions: { value: ReminderRecurrence; label: string }[] = [
@@ -96,7 +96,7 @@ export function ReminderFormScreen() {
 
     const input = {
       title,
-      amount: amount.trim() ? Number(amount) : null,
+      amount: parseAmount(amount),
       due_at: dueAt,
       lead_days: leadDays,
       recurrence,
@@ -171,7 +171,7 @@ export function ReminderFormScreen() {
             <Field label="Amount (optional)" error={errors.amount}>
               <View style={[styles.input, styles.amountField, errors.amount && styles.inputError]}>
                 <Text style={styles.prefix}>RM</Text>
-                <TextInput value={amount} onChangeText={(value) => setAmount(value.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={authColors.outline} style={styles.amountInput} />
+                <TextInput value={amount} onChangeText={(value) => setAmount(amountText(value))} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={authColors.outline} style={styles.amountInput} />
               </View>
             </Field>
 

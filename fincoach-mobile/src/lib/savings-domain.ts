@@ -72,6 +72,25 @@ export function parseMoney(value: string): number | null {
   return roundMoney(parsed);
 }
 
+// Whole numbers with or without thousands commas, then at most two decimals.
+const TYPED_AMOUNT = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/;
+// The largest amount the database can store.
+const MAX_AMOUNT = 9_999_999_999.99;
+
+/** Keeps what the user typed. Only a pasted "RM" goes, as the box already shows it. */
+export function amountText(value: string) {
+  return value.replace(/^\s*RM\s*/i, '');
+}
+
+/** Reads an amount exactly as the user typed it, so "1,234.50" is 1234.5. Anything
+ * unclear ("12,50", "-12.50", "12.345") is null: it is refused, never guessed. */
+export function parseAmount(value: string): number | null {
+  const typed = value.trim();
+  if (!TYPED_AMOUNT.test(typed)) return null;
+  const amount = Number(typed.replace(/,/g, ''));
+  return amount <= MAX_AMOUNT ? amount : null;
+}
+
 // Whole numbers with or without thousands commas, then optional decimals.
 const ALLOWANCE = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?$/;
 
@@ -103,7 +122,7 @@ export function validateGoalInput(
 ): FieldErrors<GoalInput> {
   const errors: FieldErrors<GoalInput> = {};
   const name = input.name.trim();
-  const target = parseMoney(input.targetAmount);
+  const target = parseAmount(input.targetAmount);
 
   if (!name) {
     errors.name = 'Enter a goal purpose.';
@@ -131,7 +150,7 @@ export function validateContributionInput(
   context: { today: string; remainingAmount: number },
 ): FieldErrors<ContributionInput> {
   const errors: FieldErrors<ContributionInput> = {};
-  const amount = parseMoney(input.amount);
+  const amount = parseAmount(input.amount);
   const remaining = roundMoney(Math.max(0, context.remainingAmount));
 
   if (amount == null || amount <= 0) {

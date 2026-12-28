@@ -10,6 +10,7 @@ import type {
   SavingsGoal,
   TransactionWithCategory,
 } from '@/lib/types';
+import { withoutLateCopies } from '@/lib/unseen-saves';
 
 type QueryResult = { data: unknown; error: unknown; count?: number | null };
 
@@ -138,7 +139,7 @@ async function fetchReportSourceOnce(userId: string, selection: ReportSelection,
     ),
   ]);
 
-  return { transactions, monthlyBudgets, categoryLimits, savingsGoals };
+  return { transactions: await withoutLateCopies(userId, transactions), monthlyBudgets, categoryLimits, savingsGoals };
 }
 
 export async function uploadReportPdf(

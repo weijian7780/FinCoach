@@ -24,7 +24,8 @@ import {
   getGoalStatus,
   getSavingsMetrics,
   getSavingsSuggestion,
-  parseMoney,
+  amountText,
+  parseAmount,
   todayIsoDate,
   type ContributionInput,
   type FieldErrors,
@@ -98,7 +99,7 @@ export default function SavingsGoalDetailScreen() {
     const errors = validateContributionInput(input, { today, remainingAmount: metrics.remainingAmount });
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
-    const parsedAmount = parseMoney(amount);
+    const parsedAmount = parseAmount(amount);
     if (parsedAmount == null) return;
 
     setBusy(true);
@@ -209,7 +210,7 @@ export default function SavingsGoalDetailScreen() {
         {showContributionForm && !reached ? (
           <View style={formCardStyle}>
             <Text style={{ fontSize: 17, fontFamily: authFont.bold, color: authColors.onSurface }}>Record contribution</Text>
-            <View style={{ gap: 7 }}><Text style={labelStyle}>Amount</Text><View style={{ position: 'relative', justifyContent: 'center' }}><Text style={currencyPrefixStyle}>RM</Text><TextInput accessibilityLabel="Contribution amount in Ringgit Malaysia" keyboardType="decimal-pad" onChangeText={(value) => { setAmount(value.replace(/[^0-9.]/g, '')); setFieldErrors((previous) => ({ ...previous, amount: undefined })); }} placeholder="50.00" placeholderTextColor={authColors.outline} style={[fieldStyle, { paddingLeft: 48 }, fieldErrors.amount && errorFieldStyle]} value={amount} /></View>{fieldErrors.amount ? <Text style={errorTextStyle}>{fieldErrors.amount}</Text> : null}</View>
+            <View style={{ gap: 7 }}><Text style={labelStyle}>Amount</Text><View style={{ position: 'relative', justifyContent: 'center' }}><Text style={currencyPrefixStyle}>RM</Text><TextInput accessibilityLabel="Contribution amount in Ringgit Malaysia" keyboardType="decimal-pad" onChangeText={(value) => { setAmount(amountText(value)); setFieldErrors((previous) => ({ ...previous, amount: undefined })); }} placeholder="50.00" placeholderTextColor={authColors.outline} style={[fieldStyle, { paddingLeft: 48 }, fieldErrors.amount && errorFieldStyle]} value={amount} /></View>{fieldErrors.amount ? <Text style={errorTextStyle}>{fieldErrors.amount}</Text> : null}</View>
             <DateField error={fieldErrors.contributedOn} label="Contribution date" maximumDate={today} onChange={(value) => { setContributedOn(value); setFieldErrors((previous) => ({ ...previous, contributedOn: undefined })); }} value={contributedOn} />
             <View style={{ gap: 7 }}><Text style={labelStyle}>Note (optional)</Text><TextInput accessibilityLabel="Contribution note" maxLength={200} multiline onChangeText={(value) => { setNote(value); setFieldErrors((previous) => ({ ...previous, note: undefined })); }} placeholder="e.g. Part-time pay" placeholderTextColor={authColors.outline} style={[fieldStyle, { minHeight: 82, textAlignVertical: 'top' }, fieldErrors.note && errorFieldStyle]} value={note} />{fieldErrors.note ? <Text style={errorTextStyle}>{fieldErrors.note}</Text> : null}</View>
             <Pressable accessibilityRole="button" disabled={busy} onPress={() => void addContribution()} style={({ pressed }) => [primaryButtonStyle, (pressed || busy) && { opacity: 0.82 }]}>{busy ? <ActivityIndicator color={authColors.onPrimary} /> : <MaterialIcons name="check" size={20} color={authColors.onPrimary} />}<Text style={{ fontSize: 15, fontFamily: authFont.semibold, color: authColors.onPrimary }}>{busy ? 'Saving…' : 'Save contribution'}</Text></Pressable>

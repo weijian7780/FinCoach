@@ -10,7 +10,7 @@ import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-
 import { authColors, authFont } from '@/constants/auth-theme';
 import { useAuth } from '@/lib/auth-context';
 import { createSavingsGoal, fetchSavingsGoal, updateSavingsGoal } from '@/lib/savings';
-import { getSavingsMetrics, parseMoney, todayIsoDate, type FieldErrors, type GoalInput, validateGoalInput } from '@/lib/savings-domain';
+import { amountText, getSavingsMetrics, parseAmount, todayIsoDate, type FieldErrors, type GoalInput, validateGoalInput } from '@/lib/savings-domain';
 
 export default function ManageSavingsGoalScreen() {
   const insets = useSafeAreaInsets();
@@ -28,7 +28,7 @@ export default function ManageSavingsGoalScreen() {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors<GoalInput>>({});
   const [error, setError] = useState<string | null>(null);
   const today = todayIsoDate();
-  const progress = getSavingsMetrics(currentAmount, parseMoney(targetAmount) ?? 0);
+  const progress = getSavingsMetrics(currentAmount, parseAmount(targetAmount) ?? 0);
 
   useEffect(() => {
     if (!editing || !goalId || !userId) return;
@@ -50,7 +50,7 @@ export default function ManageSavingsGoalScreen() {
     const errors = validateGoalInput(input, { today, currentAmount });
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
-    const parsedTarget = parseMoney(targetAmount);
+    const parsedTarget = parseAmount(targetAmount);
     if (parsedTarget == null) return;
     setSaving(true);
     setError(null);
@@ -85,7 +85,7 @@ export default function ManageSavingsGoalScreen() {
             </View>
             <View style={{ gap: 8 }}>
               <Text style={labelStyle}>Target amount</Text>
-              <View style={[fieldShellStyle, fieldErrors.targetAmount && errorFieldStyle]}><MaterialIcons name="account-balance-wallet" size={24} color={authColors.primary} /><Text style={currencyLabelStyle}>RM</Text><View style={amountDividerStyle} /><TextInput accessibilityLabel="Target amount in Ringgit Malaysia" keyboardType="decimal-pad" onChangeText={(value) => { setTargetAmount(value.replace(/[^0-9.]/g, '')); setFieldErrors((previous) => ({ ...previous, targetAmount: undefined })); }} placeholder="3,000.00" placeholderTextColor={authColors.outline} style={fieldInputStyle} value={targetAmount} /></View>
+              <View style={[fieldShellStyle, fieldErrors.targetAmount && errorFieldStyle]}><MaterialIcons name="account-balance-wallet" size={24} color={authColors.primary} /><Text style={currencyLabelStyle}>RM</Text><View style={amountDividerStyle} /><TextInput accessibilityLabel="Target amount in Ringgit Malaysia" keyboardType="decimal-pad" onChangeText={(value) => { setTargetAmount(amountText(value)); setFieldErrors((previous) => ({ ...previous, targetAmount: undefined })); }} placeholder="3,000.00" placeholderTextColor={authColors.outline} style={fieldInputStyle} value={targetAmount} /></View>
               {fieldErrors.targetAmount ? <Text style={errorTextStyle}>{fieldErrors.targetAmount}</Text> : null}
             </View>
             <DateField error={fieldErrors.deadline} helperText="Deadline is optional" label="Target deadline" leadingIcon="calendar-today" minimumDate={today} onChange={(value) => { setDeadline(value); setFieldErrors((previous) => ({ ...previous, deadline: undefined })); }} placeholder="Select date" value={deadline} variant="tonal" />

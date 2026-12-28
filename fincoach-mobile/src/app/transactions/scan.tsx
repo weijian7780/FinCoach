@@ -2,7 +2,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -12,7 +12,8 @@ import { ReceiptImageEditor } from '@/components/transactions/receipt-image-edit
 import { appDialog } from '@/components/ui/app-dialog';
 import { authColors, authFont } from '@/constants/auth-theme';
 import { useAuth } from '@/lib/auth-context';
-import { extractReceipt, setReceiptDraft, type ReceiptImageDraft } from '@/lib/receipt-ocr';
+import { extractReceipt, photoFingerprint, setReceiptDraft, type ReceiptImageDraft } from '@/lib/receipt-ocr';
+import { unseenSaveOfPhoto } from '@/lib/unseen-saves';
 
 const READY_HINT = 'Align the receipt clearly before taking the photo';
 
@@ -20,6 +21,10 @@ export default function ScanReceiptScreen() {
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { session } = useAuth();
+  const userId = session?.user.id;
+  // Present when the user came from Edit: the scan then updates that transaction.
+  const { transactionId, version } = useLocalSearchParams<{ transactionId?: string; version?: string }>();
+  const activeScan = useRef<AbortController | null>(null);
   const cameraRef = useRef<CameraView>(null);
   const requestedPermission = useRef(false);
   const [permission, requestPermission] = useCameraPermissions();
@@ -32,12 +37,20 @@ export default function ScanReceiptScreen() {
   const [processing, setProcessing] = useState(false);
   const [status, setStatus] = useState(READY_HINT);
 
+  /** A closed, replaced or signed-out scan must never open Review later. */
+  const cancelScan = useCallback(() => {
+    activeScan.current?.abort();
+    activeScan.current = null;
+    setProcessing(false);
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       setIsFocused(true);
-      return () => setIsFocused(false);
-    }, []),
+      return () => { setIsFocused(false); cancelScan(); };
+    }, [cancelScan]),
   );
+  useEffect(() => cancelScan, [cancelScan, userId]);
 
   useEffect(() => {
     if (permission && !permission.granted && permission.canAskAgain && !requestedPermission.current) {
@@ -52,18 +65,25 @@ export default function ScanReceiptScreen() {
   const frameWidth = Math.max(100, Math.min(width - 60, 340, maxFrameHeight * 0.72));
 
   async function processImage(image: ReceiptImageDraft) {
-    if (!session?.access_token || processing) return;
+    // The ref blocks a second tap before React draws the disabled button.
+    if (!session?.access_token || activeScan.current) return;
+    const scan = new AbortController();
+    activeScan.current = scan;
     setProcessing(true);
     setStatus('Checking receipt text…');
     try {
-      const extraction = await extractReceipt(image, session.access_token);
-      setReceiptDraft(image, extraction);
+      const extraction = await extractReceipt(image, session.access_token, scan);
+      const photo = photoFingerprint(image);
+      const earlierId = transactionId ? null : await unseenSaveOfPhoto(session.user.id, photo);
+      if (activeScan.current !== scan) return;
+      setReceiptDraft(session.user.id, image, extraction, { photo, earlierId, replacesId: transactionId || null, version: version || null });
       router.push('/transactions/review' as never);
     } catch (caught) {
+      if (activeScan.current !== scan) return;
       appDialog.open('Receipt could not be read', caught instanceof Error ? caught.message : 'Try another photo or enter it manually.');
       setStatus('Receipt was not clear. Retake it or try this photo again.');
     } finally {
-      setProcessing(false);
+      if (activeScan.current === scan) { activeScan.current = null; setProcessing(false); }
     }
   }
 
@@ -206,7 +226,7 @@ export default function ScanReceiptScreen() {
         <Pressable
           accessibilityLabel="Enter transaction manually"
           disabled={processing}
-          onPress={() => router.replace('/transactions/manage' as never)}
+          onPress={() => router.replace((transactionId ? { pathname: '/transactions/manage', params: { transactionId } } : '/transactions/manage') as never)}
           style={[sideButton, processing && { opacity: 0.5 }]}
         >
           <MaterialIcons name="edit" size={25} color="white" />

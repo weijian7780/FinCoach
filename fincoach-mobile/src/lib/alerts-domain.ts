@@ -1,3 +1,4 @@
+import { parseAmount } from './savings-domain';
 import type {
   AlertFilter,
   AlertRecord,
@@ -307,7 +308,7 @@ export function validateBillReminderInput(
   else if (title.length > 100) errors.title = 'Reminder title must be 100 characters or fewer.';
 
   const amount = input.amount.trim();
-  if (amount && (!/^\d+(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0)) {
+  if (amount && (parseAmount(amount) ?? 0) <= 0) {
     errors.amount = 'Enter a valid amount greater than RM 0.';
   }
 
