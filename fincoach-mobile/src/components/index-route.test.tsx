@@ -41,6 +41,24 @@ describe('first screen', () => {
     expect(refreshProfile).toHaveBeenCalledTimes(2);
   });
 
+  it('asks less and less often while the profile stays unread', async () => {
+    const refreshProfile = vi.fn(async () => {});
+    await open({ session, refreshProfile });
+    const calls: number[] = [];
+    for (let minute = 0; minute < 5; minute += 1) {
+      const before = refreshProfile.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      calls.push(refreshProfile.mock.calls.length - before);
+    }
+    expect(calls[0]).toBeLessThanOrEqual(4);
+    expect(calls.slice(1).every((count) => count === 1)).toBe(true);
+  });
+
+  it('asks a person whose session ended to log in instead of showing the welcome pages', async () => {
+    await open({ sessionEnded: true });
+    expect(target()).toEqual(['/auth/login']);
+  });
+
   it('still sends a new user to setup and a visitor to the welcome pages', async () => {
     await open({ session, profile: { onboarding_completed: false } });
     expect(target()).toEqual(['/profile/setup']);

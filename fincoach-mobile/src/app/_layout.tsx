@@ -11,6 +11,7 @@ import { useColorScheme } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { NotificationBootstrap } from '@/components/notifications/notification-bootstrap';
+import { SignOutNotice } from '@/components/sign-out-notice';
 import { AppDialogProvider } from '@/components/ui/app-dialog';
 import { AuthProvider } from '@/lib/auth-context';
 import { AccountAccessGate } from '@/components/account-access-gate';
@@ -42,6 +43,7 @@ export default function RootLayout() {
       <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
         <AuthProvider>
           <AppDialogProvider>
+            <SignOutNotice />
             <AccountAccessGate background={<NotificationBootstrap />}>
             <Stack
             screenOptions={{

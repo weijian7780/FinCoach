@@ -8,6 +8,7 @@ import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-
 import { AuthBackdrop } from '@/components/ui/auth-backdrop';
 import { authColors, authFont, authRadius, authSpacing, authType } from '@/constants/auth-theme';
 import { useAuth } from '@/lib/auth-context';
+import { SIGN_IN_NOT_FINISHED } from '@/lib/auth-recovery';
 
 export default function LoginScreen() {
   const { signInWithEmail, signInWithGoogle } = useAuth();
@@ -21,8 +22,16 @@ export default function LoginScreen() {
   async function handleEmailLogin() {
     setError(null);
     setSubmitting(true);
-    const result = await signInWithEmail(email.trim(), password);
-    setSubmitting(false);
+    let result: Awaited<ReturnType<typeof signInWithEmail>>;
+    try {
+      result = await signInWithEmail(email.trim(), password);
+    } catch (caught) {
+      console.warn('Login failed.', caught);
+      setError(SIGN_IN_NOT_FINISHED);
+      return;
+    } finally {
+      setSubmitting(false);
+    }
 
     if (!result.ok) {
       setError(result.message);
@@ -35,8 +44,16 @@ export default function LoginScreen() {
   async function handleGoogleLogin() {
     setError(null);
     setSubmitting(true);
-    const result = await signInWithGoogle();
-    setSubmitting(false);
+    let result: Awaited<ReturnType<typeof signInWithGoogle>>;
+    try {
+      result = await signInWithGoogle();
+    } catch (caught) {
+      console.warn('Google login failed.', caught);
+      setError(SIGN_IN_NOT_FINISHED);
+      return;
+    } finally {
+      setSubmitting(false);
+    }
 
     if (!result.ok) {
       setError(result.message);
