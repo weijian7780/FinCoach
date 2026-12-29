@@ -14,7 +14,8 @@ import { googleAuthWebClientId, isGoogleOAuthConfigured, isSupabaseConfigured } 
 import { clearCurrentExportUnlessOwner } from '@/lib/export-files';
 import { getCurrentExpoPushToken, setCurrentExpoPushToken } from '@/lib/notification-platform';
 import { forgetPendingSignOut, rememberPendingSignOut, type SignOutScope } from '@/lib/pending-sign-out';
-import { ensureProfile, fetchProfile, updateProfileRow } from '@/lib/profile';
+import { ensureProfile, fetchProfile } from '@/lib/profile';
+import { holds, judgeSave, NOT_CONFIRMED, saveProfile, STILL_SAVING, type ProfileSaveResult } from '@/lib/profile-save';
 import { hadSavedSession, supabase } from '@/lib/supabase';
 import type { Profile, ProfileUpdate } from '@/lib/types';
 
@@ -41,6 +42,9 @@ export type SignOutStatus = 'idle' | 'working' | 'failed' | 'unchecked';
 type AuthContextValue = {
   /** Asks this phone again whether the last logout was finished, for the status 'unchecked'. */
   checkSignOutAgain: () => void;
+  /** The saved profile for certain: when an earlier save left a doubt, it is looked up first. Without
+   * a doubt nothing is sent, unless a `fresh` one is asked for. */
+  confirmProfile: (fresh?: boolean) => Promise<ProfileSaveResult>;
   loading: boolean;
   profile: Profile | null;
   refreshProfile: () => Promise<void>;
@@ -55,14 +59,38 @@ type AuthContextValue = {
   signOutNotice: boolean;
   signOutStatus: SignOutStatus;
   signUpWithEmail: (email: string, password: string, fullName: string) => Promise<ActionResult>;
-  updateProfile: (patch: ProfileUpdate) => Promise<ActionResult>;
+  /** Saves are sent one after another. Pass the saved values the user was looking at as `seen`, and
+   * the save cannot undo a newer change, a lost answer is checked before it is reported as failed,
+   * and it gives up when an earlier save takes too long. Without `seen` it waits for its turn.
+   * `mayStillSend` is asked right before the save is sent, however long it had to wait. */
+  updateProfile: (patch: ProfileUpdate, seen?: ProfileUpdate, mayStillSend?: () => boolean) => Promise<ProfileSaveResult>;
 };
 
 const DEVICE_REMOVAL_WAIT_MS = 3000;
 // Longer than the SDK keeps retrying a renewal, so this only runs out on a stuck connection.
 const PREVIOUS_SIGN_OUT_WAIT_MS = 30_000;
+// A screen waits this long for an earlier profile save. The save itself goes on.
+const PREVIOUS_SAVE_WAIT_MS = 30_000;
 // Grows with each try, so a slow secure store is waited for in the end.
 const SECURE_READ_WAIT_MS = 5000;
+
+/** The profile saves of one account, also after its screens have closed. */
+type ProfileSaves = {
+  /** Ends when every save so far has ended, however long that takes: sending the next one earlier
+   * could let the older one arrive last. It carries no result, so no old profile stays in memory. */
+  ended: Promise<void>;
+  waiting: number;
+  running: boolean;
+  /** A profile that was read and shown while the save was running. */
+  shownMeanwhile: Profile | null;
+  /** Nobody knows what is stored after the last save, until the profile has been read again. */
+  unsure: boolean;
+  /** A read to do once all saves have ended. */
+  readAfter: (() => Promise<Profile | null>) | null;
+};
+
+const CLOSED: ProfileSaveResult = { ok: false, message: 'No active session found.' };
+const ABANDONED: ProfileSaveResult = { ok: false, reason: 'abandoned', message: 'Your changes were not sent.' };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -113,6 +141,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOutOperation = useRef<Promise<SignOutResult> | null>(null);
   const previousSignOut = useRef<Promise<unknown>>(Promise.resolve());
   const continueStart = useRef(() => {});
+  // Every profile read and save takes the next number. An answer with a lower number than the last
+  // one shown is out of date, however late it arrives.
+  const profileTurn = useRef(0);
+  const profileShown = useRef(0);
+  const latestProfile = useRef<Profile | null>(null);
+  const profileSaves = useRef(new Map<string, ProfileSaves>());
+
+  const savesOf = useCallback((userId: string) => {
+    const found = profileSaves.current.get(userId)
+      ?? { ended: Promise.resolve(), waiting: 0, running: false, shownMeanwhile: null, unsure: false, readAfter: null };
+    profileSaves.current.set(userId, found);
+    return found;
+  }, []);
+
+  const showProfile = useCallback((row: Profile | null, turn: number) => {
+    profileShown.current = turn;
+    latestProfile.current = row;
+    setProfile(row);
+  }, []);
+
+  /** Reads the open account's profile and shows it, unless a save or a newer read has overtaken it. */
+  const readProfile = useCallback(async (read: () => Promise<Profile | null>) => {
+    if (!owner.current) return;
+    const work = generation.current;
+    const saves = savesOf(owner.current);
+    const duringSave = saves.running;
+    // It may answer with the values from before that save, so it is repeated afterwards.
+    if (duringSave) saves.readAfter = read;
+    const turn = ++profileTurn.current;
+    const row = await read();
+    if (!row || generation.current !== work || turn < profileShown.current) return;
+    if (!duringSave) saves.unsure = false;
+    else if (saves.running) saves.shownMeanwhile = row;
+    showProfile(row, turn);
+  }, [savesOf, showProfile]);
+
+  /** Looks the profile up when an earlier save left a doubt. False when the doubt remains. */
+  const settleProfile = useCallback(async (userId: string) => {
+    const saves = savesOf(userId);
+    if (saves.unsure) await readProfile(saves.readAfter ?? (() => fetchProfile(userId))).catch(() => {});
+    if (saves.unsure) return false;
+    saves.readAfter = null;
+    return true;
+  }, [readProfile, savesOf]);
 
   const showSession = useCallback((next: Session | null) => {
     const nextOwner = next?.user.id ?? null;
@@ -120,14 +192,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // The first account found at start replaces nobody, so the start's own work stays valid.
       if (owner.current !== undefined) generation.current += 1;
       owner.current = nextOwner;
-      setProfile(null);
+      showProfile(null, ++profileTurn.current);
     }
     // A held export file belongs to one account; drop it on sign-out or account switch.
     // Token refreshes keep the same user id, so they leave it alone.
     clearCurrentExportUnlessOwner(nextOwner);
     setSession(next);
     if (next) setSessionEnded(false);
-  }, []);
+  }, [showProfile]);
 
   /** The one way out of an account. Repeated calls join the logout that is already running. */
   const endSession = useCallback((requested: SignOutScope): Promise<SignOutResult> => {
@@ -220,15 +292,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // User is confirmed to exist in this project, so the profiles FK is guaranteed safe.
     try {
-      const ensured = await ensureProfile(verified.user);
-      if (generation.current === work) setProfile(ensured);
+      const { user } = verified;
+      await readProfile(() => ensureProfile(user));
     } catch (caught) {
       // User is valid; a profile-load failure here is transient (network/RLS), not a
       // bad session — surface nothing destructive, leave profile for the next refresh.
       console.warn('Profile load failed for a valid user; will retry.', caught);
     }
     return true;
-  }, [endSession, showSession]);
+  }, [endSession, readProfile, showSession]);
 
   const refreshProfile = useCallback(async () => { await loadAccount(); }, [loadAccount]);
 
@@ -260,9 +332,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // The SDK is still busy while it calls this listener, so its next request waits a moment.
         setTimeout(() => {
           if (generation.current !== work) return;
-          fetchProfile(nextSession.user.id).then((row) => {
-            if (row && generation.current === work) setProfile(row);
-          }).catch(() => {});
+          readProfile(() => fetchProfile(nextSession.user.id)).catch(() => {});
         }, 0);
       });
       stopListening = () => data.subscription.unsubscribe();
@@ -329,7 +399,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       stopListening?.();
       appStateSubscription.remove();
     };
-  }, [endSession, loadAccount, showSession]);
+  }, [endSession, loadAccount, readProfile, showSession]);
 
   useEffect(() => {
     const userId = session?.user.id;
@@ -517,27 +587,91 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return error ? { ok: false, message: error.message } : { ok: true };
   }, [readyToSignIn]);
 
+  const confirmProfile = useCallback(async (fresh = false): Promise<ProfileSaveResult> => {
+    const userId = owner.current;
+    if (!userId) return CLOSED;
+    const work = generation.current;
+    const ended = await within(savesOf(userId).ended.then(() => true), PREVIOUS_SAVE_WAIT_MS);
+    if (generation.current !== work) return CLOSED;
+    if (!ended) return { ok: false, reason: 'pending', message: STILL_SAVING };
+    if (fresh) savesOf(userId).unsure = true;
+    const known = await settleProfile(userId);
+    if (generation.current !== work) return CLOSED;
+    if (!known) return { ok: false, reason: 'unconfirmed', message: NOT_CONFIRMED };
+    return { ok: true, latest: latestProfile.current ?? undefined };
+  }, [savesOf, settleProfile]);
+
   const updateProfile = useCallback(
-    async (patch: ProfileUpdate): Promise<ActionResult> => {
+    async (patch: ProfileUpdate, seen?: ProfileUpdate, mayStillSend: () => boolean = () => true): Promise<ProfileSaveResult> => {
       const userId = session?.user.id;
-      if (!userId || userId !== owner.current) {
-        return { ok: false, message: 'No active session found.' };
-      }
+      if (!userId || userId !== owner.current) return CLOSED;
 
       const work = generation.current;
-      const { data, error } = await updateProfileRow(userId, patch);
-      if (generation.current !== work) {
-        // The save reached this person's own record, but their screens are closed by now.
-        return { ok: false, message: 'No active session found.' };
-      }
-      if (error) {
-        return { ok: false, message: error.message };
-      }
+      const saves = savesOf(userId);
+      const previous = saves.ended;
 
-      setProfile(data);
-      return { ok: true };
+      const save = async (): Promise<ProfileSaveResult> => {
+        const myTurn = previous.then(() => true);
+        if (!(await (seen ? within(myTurn, PREVIOUS_SAVE_WAIT_MS) : myTurn))) {
+          return { ok: false, reason: 'pending', message: STILL_SAVING };
+        }
+        // The account may have been closed while this save was waiting.
+        if (generation.current !== work) return CLOSED;
+        if (seen && saves.unsure) {
+          // An earlier try may have stored this already, so look before sending it again.
+          const known = await settleProfile(userId);
+          if (generation.current !== work) return CLOSED;
+          if (!known) return { ok: false, reason: 'unconfirmed', message: NOT_CONFIRMED };
+          if (latestProfile.current && holds(latestProfile.current, patch)) return { ok: true, latest: latestProfile.current };
+        }
+
+        // The screen may have closed as well. Nothing is awaited between this and the save.
+        if (!mayStillSend()) return ABANDONED;
+
+        saves.running = true;
+        saves.shownMeanwhile = null;
+        profileShown.current = ++profileTurn.current;
+        const result = await saveProfile(userId, patch, seen);
+        saves.running = false;
+        const meanwhile = saves.shownMeanwhile;
+        saves.shownMeanwhile = null;
+        const closed = generation.current !== work;
+        // A read during the save and the answer to the save may say different things, and neither shows
+        // which one is newer. Only a read that starts now can tell.
+        const doubt = result.latest !== undefined
+          && (closed ? saves.readAfter !== null : meanwhile !== null && JSON.stringify(result.latest) !== JSON.stringify(meanwhile));
+        if (result.latest) saves.unsure = doubt;
+        else {
+          // Reads that this save overtook were dropped, so the profile is read once more.
+          saves.readAfter ??= () => fetchProfile(userId);
+          if (!result.ok && result.reason === 'unconfirmed') saves.unsure = true;
+        }
+        // The save reached this person's own record, but their screens are closed by now.
+        if (closed) return CLOSED;
+        if (doubt && seen) {
+          const known = await settleProfile(userId);
+          if (generation.current !== work) return CLOSED;
+          if (!known || !latestProfile.current) return { ok: false, reason: 'unconfirmed', message: NOT_CONFIRMED };
+          return judgeSave(latestProfile.current, patch, seen, result.ok);
+        }
+        if (result.latest) showProfile(result.latest, ++profileTurn.current);
+        return result;
+      };
+
+      saves.waiting += 1;
+      const running = save();
+      // The next save waits for the earlier ones too, also when this one gave up waiting for them.
+      saves.ended = Promise.all([previous, running.catch(() => {})]).then(() => undefined);
+      const result = await running;
+      saves.waiting -= 1;
+      if (saves.waiting === 0 && saves.readAfter) {
+        const read = saves.readAfter;
+        saves.readAfter = null;
+        if (owner.current === userId) readProfile(read).catch(() => {});
+      }
+      return result;
     },
-    [session],
+    [readProfile, savesOf, session, settleProfile, showProfile],
   );
 
   const signOut = useCallback(async () => {
@@ -557,6 +691,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo(
     () => ({
       checkSignOutAgain,
+      confirmProfile,
       loading,
       profile,
       refreshProfile,
@@ -573,6 +708,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       checkSignOutAgain,
+      confirmProfile,
       loading,
       profile,
       refreshProfile,

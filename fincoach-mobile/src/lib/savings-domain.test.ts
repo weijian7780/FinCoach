@@ -47,6 +47,15 @@ describe('money helpers', () => {
     }
   });
 
+  test('refuses an allowance the database would round, change or lose', () => {
+    expect(parseAllowance('123.45')).toBe(123.45);
+    expect(parseAllowance('1,500.')).toBe(1500);
+    expect(parseAllowance('9,999,999,999.99')).toBe(9_999_999_999.99);
+    for (const value of ['0.001', '123.456', '10000000000', '9'.repeat(310), 'Infinity', 'NaN', '1e5']) {
+      expect(parseAllowance(value)).toBeUndefined();
+    }
+  });
+
   test('formats dates using the local calendar day', () => {
     expect(todayIsoDate(new Date(2026, 6, 12, 23, 30))).toBe('2026-07-12');
   });

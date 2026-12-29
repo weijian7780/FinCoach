@@ -91,15 +91,17 @@ export function parseAmount(value: string): number | null {
   return amount <= MAX_AMOUNT ? amount : null;
 }
 
-// Whole numbers with or without thousands commas, then optional decimals.
-const ALLOWANCE = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?$/;
+// Whole numbers with or without thousands commas, then at most two decimals.
+const ALLOWANCE = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{0,2})?$/;
 
 /** Reads a monthly allowance as people write it, so "1,500" is 1500. An empty
  * allowance is null; undefined means it could not be read and must not be saved. */
 export function parseAllowance(value: string): number | null | undefined {
   const typed = value.trim();
   if (!typed) return null;
-  return ALLOWANCE.test(typed) ? roundMoney(Number(typed.replace(/,/g, ''))) : undefined;
+  if (!ALLOWANCE.test(typed)) return undefined;
+  const amount = Number(typed.replace(/,/g, ''));
+  return amount <= MAX_AMOUNT ? amount : undefined;
 }
 
 export function formatMoney(value: number) {

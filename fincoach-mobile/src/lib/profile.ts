@@ -39,13 +39,16 @@ export async function ensureProfile(user: User) {
   return data as Profile;
 }
 
-export async function updateProfileRow(userId: string, patch: ProfileUpdate) {
-  return supabase
+/** With `seen`, the update applies only while those fields still hold these values. */
+export async function updateProfileRow(userId: string, patch: ProfileUpdate, seen: ProfileUpdate = {}) {
+  let query = supabase
     .from('profiles')
     .update({ ...patch, updated_at: new Date().toISOString() })
-    .eq('id', userId)
-    .select('*')
-    .single<Profile>();
+    .eq('id', userId);
+  for (const [column, value] of Object.entries(seen)) {
+    query = value === null ? query.is(column, null) : query.eq(column, value);
+  }
+  return query.select('*').single<Profile>();
 }
 
 // Uploads a picked image (base64) to the `avatars` bucket at <userId>/avatar.<ext>

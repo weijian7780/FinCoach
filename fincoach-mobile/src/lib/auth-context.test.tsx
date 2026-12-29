@@ -1344,3 +1344,472 @@ describe('a temporary error never signs the person out', () => {
     expect(savedPerson()).toBe('student-b');
   });
 });
+
+describe('an old answer never replaces a newer saved profile', () => {
+  const allowance = (amount: number, id = 'student-a') => ({ ...profileOf(id), monthly_allowance: amount });
+  const saved = (row: unknown) => ({ data: row, error: null });
+
+  it('ignores a profile read that started before a save', async () => {
+    await start();
+    await logIn('student-a');
+    const slowRefresh = deferred<ReturnType<typeof profileOf>>();
+    const slowRenewal = deferred<ReturnType<typeof profileOf>>();
+    fx.ensureProfile.mockImplementationOnce(() => slowRefresh.promise);
+    fx.fetchProfile.mockImplementationOnce(() => slowRenewal.promise);
+    await tap(() => auth.refreshProfile());
+    await tap(() => client.auth.refreshSession());
+    fx.updateProfileRow.mockResolvedValueOnce(saved(allowance(900)));
+    await tap(() => auth.updateProfile({ monthly_allowance: 900 }));
+    slowRefresh.resolve(allowance(100));
+    slowRenewal.resolve(allowance(100));
+    await advance();
+    expect(auth.profile?.monthly_allowance).toBe(900);
+  });
+
+  it('ignores the slower of two reads when the newer one has been shown', async () => {
+    await start();
+    await logIn('student-a');
+    const slow = deferred<ReturnType<typeof profileOf>>();
+    fx.ensureProfile.mockImplementationOnce(() => slow.promise);
+    await tap(() => auth.refreshProfile());
+    fx.ensureProfile.mockResolvedValueOnce(allowance(900));
+    await tap(() => auth.refreshProfile());
+    slow.resolve(allowance(100));
+    await advance();
+    expect(auth.profile?.monthly_allowance).toBe(900);
+  });
+
+  it('still shows a read when a later one failed', async () => {
+    await start();
+    await logIn('student-a');
+    const slow = deferred<ReturnType<typeof profileOf>>();
+    fx.ensureProfile.mockImplementationOnce(() => slow.promise).mockRejectedValueOnce(new Error('offline'));
+    await tap(() => auth.refreshProfile());
+    await tap(() => auth.refreshProfile());
+    slow.resolve(allowance(900));
+    await advance();
+    expect(auth.profile?.monthly_allowance).toBe(900);
+  });
+
+  it('sends saves one after another, so a slow photo cannot bring back an old allowance', async () => {
+    await start();
+    await logIn('student-a');
+    const slow = deferred<ReturnType<typeof saved>>();
+    fx.updateProfileRow.mockImplementationOnce(() => slow.promise).mockResolvedValueOnce(saved(allowance(900)));
+    const photo = await tap(() => auth.updateProfile({ avatar_url: 'new' }));
+    const amount = await tap(() => auth.updateProfile({ monthly_allowance: 900 }));
+    expect(fx.updateProfileRow).toHaveBeenCalledTimes(1);
+    slow.resolve(saved({ ...allowance(100), avatar_url: 'new' }));
+    await advance();
+    expect([photo.value, amount.value]).toMatchObject([{ ok: true }, { ok: true }]);
+    expect(auth.profile?.monthly_allowance).toBe(900);
+  });
+
+  /** A server that keeps what it is sent. The first save reaches it only when `arrive` is called. */
+  function slowServer() {
+    const stored = { ...allowance(100), spending_records_consent: 'unset' } as Record<string, unknown>;
+    const gate = deferred<void>();
+    let first = true;
+    const read = async () => ({ ...stored }) as never;
+    fx.ensureProfile.mockImplementation(read);
+    fx.fetchProfile.mockImplementation(read);
+    fx.updateProfileRow.mockImplementation(async (_: string, patch: Record<string, unknown>, seen: Record<string, unknown> = {}) => {
+      if (first) { first = false; await gate.promise; }
+      if (Object.entries(seen).some(([field, value]) => stored[field] !== value)) return { data: null, error: { message: 'no rows', code: 'PGRST116' } };
+      Object.assign(stored, patch);
+      return saved({ ...stored });
+    });
+    return { stored, arrive: async () => { gate.resolve(); await advance(); } };
+  }
+
+  it.each([500, 31_000])('shows a save that needed more than %i ms, also when the profile was read meanwhile', async (ms) => {
+    await start();
+    await logIn('student-a');
+    const { stored, arrive } = slowServer();
+    const save = await tap(() => auth.updateProfile({ monthly_allowance: 900 }, { monthly_allowance: 100 }));
+    const refresh = await tap(() => auth.refreshProfile());
+    await advance(ms);
+    expect(refresh.done).toBe(true);
+    // Another phone changes something else before the save arrives.
+    stored.full_name = 'changed elsewhere';
+    await arrive();
+    expect(save.value).toMatchObject({ ok: true });
+    expect(auth.profile).toMatchObject({ monthly_allowance: 900, full_name: 'changed elsewhere' });
+    expect(auth.profile).toMatchObject(stored);
+  });
+
+  it('does not go back to the values of a save whose answer was slower than a newer read', async () => {
+    await start();
+    await logIn('student-a');
+    const answered = deferred<void>();
+    let stored = allowance(100);
+    fx.ensureProfile.mockImplementation(async () => stored);
+    fx.updateProfileRow.mockImplementationOnce(async () => {
+      stored = allowance(900);
+      const row = stored;
+      await answered.promise;
+      return saved(row);
+    });
+    await tap(() => auth.updateProfile({ monthly_allowance: 900 }, { monthly_allowance: 100 }));
+    stored = { ...stored, full_name: 'changed elsewhere' };
+    await tap(() => auth.refreshProfile());
+    expect(auth.profile?.full_name).toBe('changed elsewhere');
+    answered.resolve();
+    await advance();
+    expect(auth.profile).toMatchObject(stored);
+  });
+
+  describe('when a read during a save and the answer to that save disagree', () => {
+    /** The save stores RM800, another phone stores RM950, and the phone hears of RM950 first. */
+    async function disagree(seen?: { monthly_allowance: number }) {
+      await start();
+      await logIn('student-a');
+      const answered = deferred<void>();
+      let stored = allowance(100);
+      fx.fetchProfile.mockReset().mockImplementation(async () => stored);
+      fx.ensureProfile.mockReset().mockImplementation(async () => stored);
+      fx.updateProfileRow.mockImplementationOnce(async () => {
+        stored = allowance(800);
+        const row = stored;
+        await answered.promise;
+        return saved(row);
+      });
+      const save = await tap(() => auth.updateProfile({ monthly_allowance: 800 }, seen));
+      stored = allowance(950);
+      await tap(() => auth.refreshProfile());
+      expect(auth.profile?.monthly_allowance).toBe(950);
+      return { save, answer: async () => { answered.resolve(); await advance(); } };
+    }
+    const seen = { monthly_allowance: 100 };
+
+    it('looks again, and the save and the check agree', async () => {
+      const { save, answer } = await disagree(seen);
+      await answer();
+      expect(save.value).toMatchObject({ ok: false, reason: 'changed', latest: { monthly_allowance: 950 } });
+      expect((await tap(() => auth.confirmProfile())).value).toMatchObject({ ok: true, latest: { monthly_allowance: 950 } });
+      expect(auth.profile?.monthly_allowance).toBe(950);
+    });
+
+    it.each([
+      ['fails', async () => { throw new Error('offline'); }], ['is empty', async () => null],
+    ])('stays unconfirmed while the next read %s', async (_, read) => {
+      const { save, answer } = await disagree(seen);
+      const working = fx.ensureProfile.getMockImplementation()!;
+      fx.fetchProfile.mockImplementation(read);
+      fx.ensureProfile.mockImplementation(read);
+      await answer();
+      expect(save.value).toMatchObject({ ok: false, reason: 'unconfirmed' });
+      expect(auth.profile?.monthly_allowance).toBe(950);
+      expect((await tap(() => auth.confirmProfile())).value).toMatchObject({ ok: false, reason: 'unconfirmed' });
+      fx.fetchProfile.mockImplementation(working);
+      expect((await tap(() => auth.confirmProfile())).value).toMatchObject({ ok: true, latest: { monthly_allowance: 950 } });
+    });
+
+    it('goes by a newer read when its own is overtaken', async () => {
+      const { save, answer } = await disagree(seen);
+      const slow = deferred<ReturnType<typeof profileOf>>();
+      fx.ensureProfile.mockImplementationOnce(() => slow.promise);
+      await answer();
+      expect(save.done).toBe(false);
+      await tap(() => client.auth.refreshSession());
+      expect(auth.profile?.monthly_allowance).toBe(950);
+      slow.resolve(allowance(800));
+      await advance();
+      expect(save.value).toMatchObject({ ok: false, reason: 'changed' });
+      expect(auth.profile?.monthly_allowance).toBe(950);
+    });
+
+    it('lets a caller without seen values go on at once, but does not call the profile certain', async () => {
+      const { save, answer } = await disagree();
+      fx.fetchProfile.mockRejectedValue(new Error('offline'));
+      fx.ensureProfile.mockRejectedValue(new Error('offline'));
+      await answer();
+      expect(save.value).toMatchObject({ ok: true });
+      expect((await tap(() => auth.confirmProfile())).value).toMatchObject({ ok: false, reason: 'unconfirmed' });
+    });
+
+    it('is not certain either when the same person signed in again during the save', async () => {
+      const { answer } = await disagree(seen);
+      await tap(() => auth.signOut());
+      // These reads answer with the values from before the save.
+      fx.ensureProfile.mockImplementation(async () => allowance(100));
+      fx.fetchProfile.mockImplementation(async () => allowance(100));
+      await logIn('student-a');
+      expect(auth.profile?.monthly_allowance).toBe(100);
+      fx.fetchProfile.mockRejectedValue(new Error('offline'));
+      fx.ensureProfile.mockRejectedValue(new Error('offline'));
+      await answer();
+      expect((await tap(() => auth.confirmProfile())).value).toMatchObject({ ok: false, reason: 'unconfirmed' });
+    });
+
+    it('does not look again when both say the same', async () => {
+      await start();
+      await logIn('student-a');
+      const answered = deferred<void>();
+      // The table also has a list column; two equal lists are different objects.
+      const row = { ...allowance(800), spending_categories: ['Food'] };
+      fx.fetchProfile.mockClear();
+      fx.ensureProfile.mockClear().mockResolvedValue(row);
+      fx.updateProfileRow.mockImplementationOnce(async () => { await answered.promise; return saved({ ...row, spending_categories: ['Food'] }); });
+      const save = await tap(() => auth.updateProfile({ monthly_allowance: 800 }, seen));
+      await tap(() => auth.refreshProfile());
+      fx.ensureProfile.mockRejectedValue(new Error('offline'));
+      answered.resolve();
+      await advance();
+      expect(save.value).toMatchObject({ ok: true });
+      expect((await tap(() => auth.confirmProfile())).value).toMatchObject({ ok: true });
+    });
+  });
+
+  it('reads again when asked for a fresh profile', async () => {
+    await start();
+    await logIn('student-a');
+    fx.fetchProfile.mockReset().mockResolvedValueOnce(allowance(950)).mockRejectedValueOnce(new Error('offline'));
+    expect((await tap(() => auth.confirmProfile(true))).value).toMatchObject({ ok: true, latest: { monthly_allowance: 950 } });
+    expect(auth.profile?.monthly_allowance).toBe(950);
+    expect((await tap(() => auth.confirmProfile(true))).value).toMatchObject({ ok: false, reason: 'unconfirmed' });
+  });
+
+  it('asks the screen again right before sending a save that had to wait', async () => {
+    await start();
+    await logIn('student-a');
+    const slow = deferred<ReturnType<typeof saved>>();
+    fx.updateProfileRow.mockImplementationOnce(() => slow.promise);
+    await tap(() => auth.updateProfile({ avatar_url: 'new' }));
+    let open = true;
+    const waiting = await tap(() => auth.updateProfile({ monthly_allowance: 900 }, { monthly_allowance: 100 }, () => open));
+    open = false;
+    slow.resolve(saved(allowance(100)));
+    await advance();
+    expect(waiting.value).toMatchObject({ ok: false, reason: 'abandoned' });
+    expect(fx.updateProfileRow).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps no profile in memory after a logout', async () => {
+    const kept = vi.spyOn(Map.prototype, 'set');
+    await start();
+    await logIn('student-a');
+    for (const amount of [101, 102, 103]) {
+      fx.updateProfileRow.mockResolvedValueOnce(saved(allowance(amount)));
+      await tap(() => auth.updateProfile({ monthly_allowance: amount }));
+    }
+    const saves = kept.mock.calls.filter(([key]) => key === 'student-a').map(([, value]) => value as Record<string, unknown>);
+    kept.mockRestore();
+    await tap(() => auth.signOut());
+    expect(saves.length).toBeGreaterThan(0);
+    for (const entry of saves) {
+      const values = await Promise.all(Object.values(entry));
+      expect(JSON.stringify(values)).not.toContain('monthly_allowance');
+    }
+  });
+
+  it('still has to look a lost save up when a read from before it answers late', async () => {
+    await start();
+    await logIn('student-a');
+    const early = deferred<ReturnType<typeof profileOf>>();
+    const lost = deferred<{ data: null; error: { message: string; code: string } }>();
+    fx.updateProfileRow.mockImplementationOnce(() => lost.promise);
+    fx.ensureProfile.mockImplementationOnce(() => early.promise);
+    fx.fetchProfile.mockRejectedValue(new Error('offline'));
+    fx.ensureProfile.mockRejectedValue(new Error('offline'));
+    await tap(() => auth.updateProfile({ monthly_allowance: 900 }, { monthly_allowance: 100 }));
+    await tap(() => auth.refreshProfile());
+    lost.resolve({ data: null, error: { message: 'Network request failed', code: '' } });
+    await advance();
+    early.resolve(allowance(100));
+    await advance();
+    fx.fetchProfile.mockReset().mockResolvedValue(allowance(900));
+    expect((await tap(() => auth.confirmProfile())).value).toMatchObject({ ok: true, latest: { monthly_allowance: 900 } });
+  });
+
+  it('never sends a later save before an earlier one has ended, however long that takes', async () => {
+    await start();
+    await logIn('student-a');
+    const { stored, arrive } = slowServer();
+    const grant = await tap(() => auth.updateProfile({ spending_records_consent: 'granted' }));
+    const withdraw = await tap(() => auth.updateProfile({ spending_records_consent: 'withdrawn' }));
+    await advance(120_000);
+    expect(withdraw.done).toBe(false);
+    await arrive();
+    expect([grant.value, withdraw.value]).toMatchObject([{ ok: true }, { ok: true }]);
+    expect(stored.spending_records_consent).toBe('withdrawn');
+    expect(auth.profile?.spending_records_consent).toBe('withdrawn');
+  });
+
+  it('tells a screen that waits too long, sends nothing for it, and works again afterwards', async () => {
+    await start();
+    await logIn('student-a');
+    const { stored, arrive } = slowServer();
+    const photo = await tap(() => auth.updateProfile({ avatar_url: 'new' }, {}));
+    const amount = await tap(() => auth.updateProfile({ monthly_allowance: 900 }, { monthly_allowance: 100 }));
+    const check = await tap(() => auth.confirmProfile());
+    await advance(31_000);
+    expect(amount.value).toMatchObject({ ok: false, reason: 'pending' });
+    expect(check.value).toMatchObject({ ok: false, reason: 'pending' });
+    // Giving up on waiting is not the end of the first save: a third one still has to wait for it.
+    const third = await tap(() => auth.updateProfile({ full_name: 'third' }, { full_name: 'student-a' }));
+    expect(fx.updateProfileRow).toHaveBeenCalledTimes(1);
+    await arrive();
+    expect([photo.value, third.value]).toMatchObject([{ ok: true }, { ok: true }]);
+    expect(stored).toMatchObject({ avatar_url: 'new', monthly_allowance: 100, full_name: 'third' });
+    expect(auth.profile).toMatchObject(stored);
+  });
+
+  it('shows what is stored when the same person is back before the old save has arrived', async () => {
+    await start();
+    await logIn('student-a');
+    const { stored, arrive } = slowServer();
+    await tap(() => auth.updateProfile({ monthly_allowance: 900 }, { monthly_allowance: 100 }));
+    await tap(() => auth.signOut());
+    await logIn('student-a');
+    expect(auth.profile?.monthly_allowance).toBe(100);
+    await tap(() => auth.updateProfile({ monthly_allowance: 700 }));
+    expect(fx.updateProfileRow).toHaveBeenCalledTimes(1);
+    await arrive();
+    expect(stored.monthly_allowance).toBe(700);
+    expect(auth.profile?.monthly_allowance).toBe(700);
+  });
+
+  it('reads once to confirm a lost save, and not at all when nothing is open', async () => {
+    await start();
+    await logIn('student-a');
+    fx.fetchProfile.mockClear();
+    expect((await tap(() => auth.confirmProfile())).value).toMatchObject({ ok: true, latest: { id: 'student-a' } });
+    expect(fx.fetchProfile).not.toHaveBeenCalled();
+
+    fx.updateProfileRow.mockResolvedValueOnce({ data: null, error: { message: 'Network request failed', code: '' } });
+    fx.fetchProfile.mockRejectedValue(new Error('offline'));
+    const save = await tap(() => auth.updateProfile({ monthly_allowance: 900 }, { monthly_allowance: 100 }));
+    expect(save.value).toMatchObject({ ok: false, reason: 'unconfirmed' });
+    expect((await tap(() => auth.confirmProfile())).value).toMatchObject({ ok: false, reason: 'unconfirmed' });
+
+    fx.fetchProfile.mockReset().mockResolvedValue(allowance(900));
+    expect((await tap(() => auth.confirmProfile())).value).toMatchObject({ ok: true, latest: { monthly_allowance: 900 } });
+    await tap(() => auth.confirmProfile());
+    expect(fx.fetchProfile).toHaveBeenCalledTimes(1);
+    expect(auth.profile?.monthly_allowance).toBe(900);
+  });
+
+  it('never sends a waiting save after a logout, and does not hold up the next account', async () => {
+    await start();
+    await logIn('student-a');
+    const stuck = deferred<ReturnType<typeof saved>>();
+    fx.updateProfileRow.mockImplementationOnce(() => stuck.promise);
+    await tap(() => auth.updateProfile({ avatar_url: 'new' }));
+    const waiting = await tap(() => auth.updateProfile({ monthly_allowance: 900 }));
+    await tap(() => auth.signOut());
+    await logIn('student-b');
+    expect((await tap(() => auth.updateProfile({ monthly_allowance: 50 }))).value).toMatchObject({ ok: true });
+    stuck.resolve(saved(allowance(100)));
+    await advance(31_000);
+    expect(waiting.value).toMatchObject({ ok: false });
+    expect(fx.updateProfileRow.mock.calls.map(([id, patch]) => [id, patch])).toEqual([
+      ['student-a', { avatar_url: 'new' }], ['student-b', { monthly_allowance: 50 }],
+    ]);
+    expect(now()).toEqual(pairOf('student-b'));
+  });
+
+  it('reads the profile once more when saves failed, because an earlier read was dropped', async () => {
+    await start();
+    await logIn('student-a');
+    fx.fetchProfile.mockClear().mockResolvedValue(allowance(700));
+    const refusedSave = { data: null, error: { message: 'permission denied', code: '42501' } };
+    fx.updateProfileRow.mockResolvedValue(refusedSave);
+    const saves = await tap(() => Promise.all([auth.updateProfile({ full_name: 'A' }), auth.updateProfile({ full_name: 'B' })]));
+    await advance();
+    expect(saves.value).toMatchObject([{ ok: false, message: 'permission denied' }, { ok: false, message: 'permission denied' }]);
+    expect(fx.fetchProfile).toHaveBeenCalledTimes(1);
+    expect(auth.profile?.monthly_allowance).toBe(700);
+  });
+
+  it('reports a change made elsewhere and shows it, instead of saving over it', async () => {
+    await start();
+    await logIn('student-a');
+    fx.updateProfileRow.mockResolvedValueOnce({ data: null, error: { message: 'no rows', code: 'PGRST116' } });
+    fx.fetchProfile.mockResolvedValueOnce(allowance(900));
+    const save = await tap(() => auth.updateProfile({ monthly_allowance: 800 }, { monthly_allowance: 100 }));
+    expect(fx.updateProfileRow).toHaveBeenLastCalledWith('student-a', { monthly_allowance: 800 }, { monthly_allowance: 100 });
+    expect(save.value).toMatchObject({ ok: false, reason: 'changed', latest: { monthly_allowance: 900 } });
+    expect(auth.profile?.monthly_allowance).toBe(900);
+  });
+});
+
+// Many short stories in random order: saves that arrive late, answers that come back late or never,
+// reads in between, another phone, and signing out and in again.
+describe('random mixes of saves, reads, slow answers and another phone', () => {
+  const first = Number(process.env.PROFILE_MIX_FROM ?? 1);
+  const count = Number(process.env.PROFILE_MIXES ?? 40);
+
+  it.each(Array.from({ length: count }, (_, index) => first + index))('provider mix %i', async (seed) => {
+    let state = seed * 2654435761;
+    const random = () => { state = Math.imul(state ^ (state >>> 15), 2246822519) + 0x9e3779b9 | 0; return ((state ^ (state >>> 13)) >>> 0) / 2 ** 32; };
+    const pick = <T,>(items: readonly T[]) => items[Math.floor(random() * items.length)];
+    type StoredRow = ReturnType<typeof profileOf> & { version: number };
+    const stored: StoredRow = { ...profileOf('student-a'), version: 1 };
+    const story: string[] = [];
+    let gates: ReturnType<typeof deferred<void>>[] = [];
+    let calm = false;
+    let offline = false;
+    const slowly = async () => { if (!calm && random() < 0.5) { const gate = deferred<void>(); gates.push(gate); await gate.promise; } };
+
+    const read = async () => {
+      const row = { ...stored };
+      const fails = offline || (!calm && random() < 0.25);
+      await slowly();
+      if (fails) throw new Error('offline');
+      return row as never;
+    };
+    fx.fetchProfile.mockReset().mockImplementation(read);
+    fx.ensureProfile.mockReset().mockImplementation(read);
+    const asked: unknown[] = [];
+    const arrived: number[] = [];
+    fx.updateProfileRow.mockReset().mockImplementation(async (_: string, patch: Record<string, number>, seen: Record<string, unknown> = {}) => {
+      await slowly();
+      arrived.push(asked.indexOf(patch));
+      const lost = !calm && random() < 0.25;
+      const fits = Object.entries(seen).every(([field, value]) => stored[field as keyof StoredRow] === value);
+      if (fits) Object.assign(stored, { monthly_allowance: patch.monthly_allowance, version: stored.version + 1 });
+      const row = { ...stored };
+      await slowly();
+      if (lost) return { data: null, error: { message: 'Network request failed', code: '' } };
+      return fits ? { data: row, error: null } : { data: null, error: { message: 'no rows', code: 'PGRST116' } };
+    });
+
+    await start();
+    await logIn('student-a');
+    let newest = 0;
+    const look = () => {
+      const version = (auth.profile as unknown as StoredRow | null)?.version ?? 0;
+      newest = Math.max(newest, version);
+      return version;
+    };
+    for (let step = 0; step < 16; step += 1) {
+      const move = pick(['save', 'save', 'save blind', 'refresh', 'renew', 'other phone', 'answer', 'answer', 'answer', 'again']);
+      story.push(move);
+      if (move === 'save' || move === 'save blind') {
+        const patch = { monthly_allowance: pick([700, 800, 900]) };
+        asked.push(patch);
+        const seen = move === 'save' && auth.profile ? { monthly_allowance: auth.profile.monthly_allowance } : undefined;
+        await tap(() => auth.updateProfile(patch, seen));
+      } else if (move === 'refresh') await tap(() => auth.refreshProfile());
+      else if (move === 'renew') await tap(() => client.auth.refreshSession());
+      else if (move === 'other phone') Object.assign(stored, { monthly_allowance: pick([700, 800, 900, 950]), version: stored.version + 1 });
+      else if (move === 'answer' && gates.length) { gates.splice(Math.floor(random() * gates.length), 1)[0].resolve(); await advance(); }
+      else if (move === 'again' && random() < 0.3) { await tap(() => auth.signOut()); await logIn('student-a'); newest = 0; }
+      look();
+    }
+    calm = true;
+    offline = random() < 0.5;
+    while (gates.length) { const open = gates; gates = []; open.forEach((gate) => gate.resolve()); await advance(); look(); }
+
+    // It may say that it does not know, but never call something older certain than it has shown before.
+    const text = story.join(', ');
+    const check = await tap(() => auth.confirmProfile());
+    if (check.value?.ok) expect((check.value.latest as unknown as StoredRow | undefined)?.version ?? 0, text).toBeGreaterThanOrEqual(newest);
+    offline = false;
+    expect((await tap(() => auth.confirmProfile(true))).value, text).toMatchObject({ ok: true, latest: { version: stored.version } });
+    expect(look(), text).toBe(stored.version);
+    // Saves reach the server in the order in which they were asked for.
+    expect(arrived, text).toEqual([...arrived].sort((one, other) => one - other));
+  });
+});

@@ -1,11 +1,13 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CategoryIcon } from '@/components/categories/category-icon';
+import { CategoryPicker, FieldNote, LoadProblem } from '@/components/profile/category-picker';
+import { trackingProblem, useProfileForm } from '@/components/profile/use-profile-form';
+import { useScreenAction, type ScreenAction } from '@/components/profile/use-screen-action';
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
 import { appDialog } from '@/components/ui/app-dialog';
 import { ChipGroup } from '@/components/ui/chip-group';
@@ -19,10 +21,11 @@ import {
   YEAR_OF_STUDY_OPTIONS,
 } from '@/constants/profile-options';
 import { useAuth } from '@/lib/auth-context';
-import { fetchCategories, fetchTrackedCategoryIds, setTrackedCategories } from '@/lib/finance';
+import { currentSignIn } from '@/lib/export-files';
 import { uploadAvatar } from '@/lib/profile';
+import { ALLOWANCE_ERROR } from '@/lib/profile-form';
+import { CHANGED_ELSEWHERE, NOT_CONFIRMED } from '@/lib/profile-save';
 import { parseAllowance } from '@/lib/savings-domain';
-import type { Category } from '@/lib/types';
 
 type ImagePickerModule = typeof import('expo-image-picker');
 type ImagePickerRuntime = Pick<ImagePickerModule, 'launchImageLibraryAsync' | 'requestMediaLibraryPermissionsAsync'>;
@@ -63,67 +66,37 @@ function getInitials(name: string) {
   return (parts[0][0] + last).toUpperCase();
 }
 
+type EditAction = 'save' | 'record' | 'photo';
+const PHOTO_NOT_SAVED = 'Your new picture was not saved.';
+
 export default function EditProfileScreen() {
+  const { session } = useAuth();
+  // Another account gets a new screen, so nothing typed or still running carries over.
+  return <EditProfileForm key={session?.user.id ?? 'signed-out'} />;
+}
+
+function EditProfileForm() {
   const insets = useSafeAreaInsets();
-  const { profile, session, updateProfile } = useAuth();
-  const userId = session?.user.id;
+  const { updateProfile } = useAuth();
+  const form = useProfileForm();
+  const { answers, notes, tracking, unreadableAmount, userId } = form;
+  const { busy, current, goBack, run } = useScreenAction<EditAction>();
 
-  const [fullName, setFullName] = useState('');
-  const [income, setIncome] = useState('');
-  const [university, setUniversity] = useState(DEFAULT_UNIVERSITY);
-  const [yearOfStudy, setYearOfStudy] = useState<string | null>(null);
-  const [incomeSource, setIncomeSource] = useState<string | null>(null);
-  const [financialStatus, setFinancialStatus] = useState<string | null>(null);
-  const [coachingStyle, setCoachingStyle] = useState<string | null>(null);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [trackedIds, setTrackedIds] = useState<number[]>([]);
-
-  const [loading, setLoading] = useState(true);
-  const [preferencesReady, setPreferencesReady] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
-  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [amountRefused, setAmountRefused] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const initialTrackedIds = useRef<number[]>([]);
-  const saveInProgress = useRef(false);
-  const recordInProgress = useRef(false);
+  const locked = busy === 'save' || busy === 'record';
+  // The answers were saved, but the categories were not.
+  const onlyAnswersSaved = useRef(false);
 
-  const load = useCallback(async () => {
-    if (!userId) return;
-    setFullName(profile?.full_name ?? '');
-    setIncome(profile?.monthly_allowance != null ? String(profile.monthly_allowance) : '');
-    setUniversity(profile?.university ?? DEFAULT_UNIVERSITY);
-    setYearOfStudy(profile?.year_of_study ?? null);
-    setIncomeSource(profile?.income_source ?? null);
-    setFinancialStatus(profile?.financial_status ?? null);
-    setCoachingStyle(profile?.coaching_style ?? null);
-    setAvatarUrl(profile?.avatar_url ?? null);
+  /** Nothing typed after Save was tapped is taken, because that save would leave it out. */
+  const whileEditable = (change: () => void) => {
+    const action = current();
+    if (action === null || action === 'photo') change();
+  };
+  const setAnswer: typeof form.setAnswer = (field, value) => whileEditable(() => form.setAnswer(field, value));
 
-    try {
-      const [cats, tracked] = await Promise.all([fetchCategories(), fetchTrackedCategoryIds(userId)]);
-      setCategories(cats);
-      setTrackedIds(tracked);
-      initialTrackedIds.current = tracked;
-      setPreferencesReady(true);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not load your profile data.');
-    } finally {
-      setLoading(false);
-    }
-  }, [userId, profile]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load();
-    // Load once on mount; profile is already available from context.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  function toggleCategory(id: number) {
-    setTrackedIds((prev) => (prev.includes(id) ? prev.filter((value) => value !== id) : [...prev, id]));
-  }
-
-  async function pickAvatar() {
+  const pickAvatar = () => run('photo', async (action) => {
     if (!userId) return;
     const imagePicker = await loadImagePicker();
     if (!imagePicker) return;
@@ -151,97 +124,107 @@ export default function EditProfileScreen() {
     }
 
     const asset = result.assets?.[0];
-    if (result.canceled || !asset?.base64) return;
+    if (result.canceled || !asset?.base64 || !action.isOpen()) return;
 
     const ext = asset.uri.split('.').pop()?.toLowerCase() === 'png' ? 'png' : 'jpg';
+    const signIn = currentSignIn();
+    let problem: string | null = null;
+    action.holdBack();
     setUploadingAvatar(true);
     try {
       const url = await uploadAvatar(userId, asset.base64, ext);
-      const updated = await updateProfile({ avatar_url: url });
-      if (updated.ok) setAvatarUrl(url);
-      else appDialog.open('Upload failed', updated.message);
+      if (action.isOpen()) {
+        const updated = await updateProfile({ avatar_url: url }, {}, action.isOpen);
+        if (!updated.ok) problem = updated.reason === 'abandoned' ? PHOTO_NOT_SAVED : updated.message;
+      } else problem = PHOTO_NOT_SAVED;
     } catch (caught) {
-      appDialog.open('Upload failed', caught instanceof Error ? caught.message : 'Could not upload the image.');
+      problem = caught instanceof Error ? caught.message : 'Could not upload the image.';
     } finally {
       setUploadingAvatar(false);
     }
-  }
+    if (problem && currentSignIn() === signIn) appDialog.open('Upload failed', problem);
+  });
 
-  async function save(destination: 'back' | 'record_income' = 'back') {
-    if (!userId || saveInProgress.current) return;
-    saveInProgress.current = true;
+  /** Saves the answers, then the categories. True when everything the user changed is saved. With
+   * `exact`, only when the screen also shows exactly what is stored. */
+  async function saveAll(action: ScreenAction, exact = false): Promise<boolean> {
     setError(null);
-    setSaving(true);
-    try {
-      const allowance = parseAllowance(income);
-      if (allowance === undefined) throw new Error('Enter a valid amount greater than RM 0.');
-      const profileResult = await updateProfile({
-        full_name: fullName.trim(),
-        monthly_allowance: allowance,
-        university: university.trim() || DEFAULT_UNIVERSITY,
-        year_of_study: yearOfStudy,
-        income_source: incomeSource,
-        financial_status: financialStatus,
-        coaching_style: coachingStyle,
-      });
-      if (!profileResult.ok) throw new Error(profileResult.message);
-
-      await setTrackedCategories(userId, trackedIds);
-      if (destination === 'record_income') openIncomeForm();
-      else router.back();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not save your changes.');
-      setSaving(false);
-    } finally {
-      saveInProgress.current = false;
-      setSaving(false);
+    if (!answers) return false;
+    if (unreadableAmount) {
+      setAmountRefused(true);
+      setError('Check the monthly amount above.');
+      return false;
     }
+    if (form.needsReview) {
+      form.markReviewed();
+      setError(CHANGED_ELSEWHERE);
+      return false;
+    }
+
+    action.holdBack();
+    const signIn = currentSignIn();
+    const saved = await form.saveAnswers(action.isOpen, { exact, again: onlyAnswersSaved.current });
+    if (!saved.ok && 'abandoned' in saved) return false;
+    let problem = saved.ok ? null : saved.message;
+    if (saved.ok) {
+      const status = await form.saveTracking(action.isOpen);
+      onlyAnswersSaved.current = status !== 'saved' && (saved.sent || onlyAnswersSaved.current);
+      if (status === 'abandoned' && !saved.sent) return false;
+      if ((status === 'failed' || status === 'abandoned') && saved.sent) problem = 'Profile saved. Your category changes still need to be saved.';
+      else if (status !== 'saved') problem = `${saved.sent ? 'Profile saved. ' : ''}${trackingProblem(status)}`;
+    }
+    if (!problem) return true;
+    if (action.isOpen()) setError(problem);
+    // Back works again on a stuck connection, so the user may have left before the save ended.
+    else if (currentSignIn() === signIn) appDialog.open('Check your profile changes', problem);
+    return false;
   }
 
-  function openIncomeForm() {
-    router.push({ pathname: '/transactions/manage', params: { prefill: 'profile_income' } } as never);
-  }
+  const save = () => run('save', async (action) => {
+    if (await saveAll(action)) action.leave(() => router.back());
+  });
 
-  async function recordMonthlyIncome() {
-    if (!userId || saving || !preferencesReady || recordInProgress.current) return;
-    const amount = parseAllowance(income);
-    if (amount == null || amount <= 0) return;
-    recordInProgress.current = true;
-    try {
-      const changed = fullName.trim() !== (profile?.full_name ?? '').trim()
-        || amount !== profile?.monthly_allowance || incomeSource !== (profile?.income_source ?? null)
-        || university.trim() !== (profile?.university ?? DEFAULT_UNIVERSITY).trim()
-        || yearOfStudy !== (profile?.year_of_study ?? null)
-        || financialStatus !== (profile?.financial_status ?? null)
-        || coachingStyle !== (profile?.coaching_style ?? null)
-        || [...trackedIds].sort((a, b) => a - b).join(',') !== [...initialTrackedIds.current].sort((a, b) => a - b).join(',');
-      if (changed) {
-        const confirmed = await appDialog.open('Save Preferences first?', 'Save your changes, then review the income amount and date. Money is recorded only when you save the income transaction.', [
-          { text: 'Cancel', style: 'cancel' }, { text: 'Save & continue' },
-        ]);
-        if (confirmed) await save('record_income');
-      } else openIncomeForm();
-    } finally { recordInProgress.current = false; }
-  }
+  const recordMonthlyIncome = () => run('record', async (action) => {
+    if (!canRecordIncome) return;
+    if (form.hasUnsaved) {
+      const confirmed = await appDialog.open('Save Preferences first?', 'Save your changes, then review the income amount and date. Money is recorded only when you save the income transaction.', [
+        { text: 'Cancel', style: 'cancel' }, { text: 'Save & continue' },
+      ]);
+      if (!confirmed || !action.isOpen()) return;
+    }
+    // Also without changes: the draft is filled in from what is stored, which must be what the user saw.
+    if (!(await saveAll(action, true))) return;
+    if (form.hasUnsaved) {
+      // Saving took time, in which the income may have been changed elsewhere.
+      const unchanged = await form.isIncomeUnchanged();
+      if (!action.isOpen()) return;
+      if (!unchanged) {
+        setError(unchanged === null ? NOT_CONFIRMED : CHANGED_ELSEWHERE);
+        return;
+      }
+    }
+    action.leave(() => router.push({ pathname: '/transactions/manage', params: { prefill: 'profile_income' } } as never));
+  });
 
   const topPad = insets.top + 8;
-  const monthlyAmount = parseAllowance(income);
-  const canRecordIncome = preferencesReady && !saving && !uploadingAvatar && monthlyAmount != null && monthlyAmount > 0;
-  const displayName = fullName.trim() || 'Student';
+  const monthlyAmount = parseAllowance(answers?.monthly_allowance ?? '');
+  const canRecordIncome = tracking.status === 'ready' && busy === null && monthlyAmount != null && monthlyAmount > 0;
+  const displayName = answers?.full_name.trim() || 'Student';
+  const avatarUrl = form.profile?.avatar_url;
 
   return (
     <View style={{ flex: 1, backgroundColor: authColors.surface }}>
       {/* Indigo banner */}
       <View style={{ backgroundColor: authColors.primary, paddingTop: topPad, paddingHorizontal: 16, paddingBottom: 28 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 }}>
-          <Pressable onPress={() => router.back()} hitSlop={8}>
+          <Pressable onPress={() => goBack(() => router.back())} hitSlop={8}>
             <MaterialIcons name="arrow-back" size={24} color="#fff" />
           </Pressable>
           <Text style={{ fontSize: 18, fontFamily: authFont.semibold, color: '#fff' }}>Edit Profile</Text>
         </View>
 
         <View style={{ alignItems: 'center', marginTop: 8 }}>
-          <Pressable onPress={() => void pickAvatar()} disabled={uploadingAvatar}>
+          <Pressable onPress={() => void pickAvatar()} disabled={busy !== null}>
             <View
               style={{
                 width: 96,
@@ -280,13 +263,17 @@ export default function EditProfileScreen() {
             </View>
           </Pressable>
           <Text style={{ fontSize: 18, fontFamily: authFont.semibold, color: '#fff', marginTop: 10 }}>{displayName}</Text>
-          <Text style={{ fontSize: 12, fontFamily: authFont.regular, color: '#c7c8f4', marginTop: 2 }}>{university}</Text>
+          <Text style={{ fontSize: 12, fontFamily: authFont.regular, color: '#c7c8f4', marginTop: 2 }}>{answers?.university ?? DEFAULT_UNIVERSITY}</Text>
         </View>
       </View>
 
-      {loading ? (
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <ActivityIndicator color={authColors.primary} />
+      {!answers ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          {form.profileFailed ? (
+            <LoadProblem message="Your profile could not be loaded. Check your connection and try again." onRetry={form.retryProfile} />
+          ) : (
+            <ActivityIndicator color={authColors.primary} />
+          )}
         </View>
       ) : (
         <ScrollView
@@ -298,15 +285,18 @@ export default function EditProfileScreen() {
             <SectionTitle>BASIC INFO</SectionTitle>
             <View style={cardStyle}>
               <Field label="Full Name">
-                <TextInput style={fieldStyle} value={fullName} onChangeText={setFullName} placeholder="e.g. Alex Chen" placeholderTextColor={authColors.outline} autoCapitalize="words" />
+                <TextInput style={fieldStyle} editable={!locked} value={answers.full_name} onChangeText={(value) => setAnswer('full_name', value)} placeholder="e.g. Alex Chen" placeholderTextColor={authColors.outline} autoCapitalize="words" />
+                <FieldNote text={notes.full_name} />
               </Field>
               <View style={{ gap: 6, marginBottom: 12 }}>
                 <Text style={labelStyle}>University</Text>
-                <ChipGroup options={UNIVERSITY_OPTIONS} value={university} onSelect={setUniversity} />
+                <ChipGroup options={UNIVERSITY_OPTIONS} value={answers.university} disabled={locked} onSelect={(value) => setAnswer('university', value)} />
+                <FieldNote text={notes.university} />
               </View>
               <View style={{ gap: 6, marginBottom: 4 }}>
                 <Text style={labelStyle}>Year of Study</Text>
-                <ChipGroup options={YEAR_OF_STUDY_OPTIONS} value={yearOfStudy} onSelect={setYearOfStudy} />
+                <ChipGroup options={YEAR_OF_STUDY_OPTIONS} value={answers.year_of_study} disabled={locked} onSelect={(value) => setAnswer('year_of_study', value)} />
+                <FieldNote text={notes.year_of_study} />
               </View>
             </View>
           </View>
@@ -318,13 +308,15 @@ export default function EditProfileScreen() {
               <Field label="Expected Monthly Allowance / Income">
                 <View style={{ position: 'relative', justifyContent: 'center' }}>
                   <Text style={prefixStyle}>RM</Text>
-                  <TextInput style={[fieldStyle, { paddingLeft: 42 }]} value={income} onChangeText={setIncome} placeholder="1500" placeholderTextColor={authColors.outline} keyboardType="decimal-pad" />
+                  <TextInput style={[fieldStyle, { paddingLeft: 42 }]} editable={!locked} value={answers.monthly_allowance} onChangeText={(value) => setAnswer('monthly_allowance', value)} placeholder="1500" placeholderTextColor={authColors.outline} keyboardType="decimal-pad" />
                 </View>
+                <FieldNote text={amountRefused && unreadableAmount ? ALLOWANCE_ERROR : notes.monthly_allowance} />
               </Field>
               <Text style={[labelStyle, { marginBottom: 12 }]}>Used for planning. Record money received to include it in Reports.</Text>
               <View style={{ gap: 6 }}>
                 <Text style={labelStyle}>Source Type</Text>
-                <ChipGroup options={INCOME_SOURCE_OPTIONS} value={incomeSource} onSelect={setIncomeSource} />
+                <ChipGroup options={INCOME_SOURCE_OPTIONS} value={answers.income_source} disabled={locked} onSelect={(value) => setAnswer('income_source', value)} />
+                <FieldNote text={notes.income_source} />
               </View>
               <Pressable accessibilityRole="button" disabled={!canRecordIncome} onPress={() => void recordMonthlyIncome()} style={{ marginTop: 14, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 10, backgroundColor: authColors.primaryFixed, opacity: canRecordIncome ? 1 : 0.5 }}>
                 <Text style={{ color: authColors.primary, fontFamily: authFont.semibold, textAlign: 'center' }}>Record monthly income</Text>
@@ -336,51 +328,32 @@ export default function EditProfileScreen() {
           {/* Financial status */}
           <View>
             <SectionTitle>FINANCIAL STATUS</SectionTitle>
-            <ChipGroup options={FINANCIAL_STATUS_OPTIONS} value={financialStatus} onSelect={setFinancialStatus} />
+            <ChipGroup options={FINANCIAL_STATUS_OPTIONS} value={answers.financial_status} disabled={locked} onSelect={(value) => setAnswer('financial_status', value)} />
+            <FieldNote text={notes.financial_status} />
           </View>
 
           {/* Tracking preferences */}
           <View>
             <SectionTitle>TRACKING PREFERENCES</SectionTitle>
             <Text style={[labelStyle, { marginBottom: 6 }]}>Categories to track</Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-              {categories.map((category) => {
-                const selected = trackedIds.includes(category.id);
-                return (
-                  <Pressable
-                    key={category.id}
-                    onPress={() => toggleCategory(category.id)}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 6,
-                      paddingHorizontal: 14,
-                      paddingVertical: 9,
-                      borderRadius: 999,
-                      borderWidth: 1.5,
-                      borderColor: selected ? authColors.primary : 'transparent',
-                      backgroundColor: selected ? authColors.primaryFixed : authColors.surfaceContainer,
-                    }}>
-                    <CategoryIcon category={category} size={22} glyphSize={18} tintColor={selected ? authColors.primary : authColors.onSurfaceVariant} backgroundColor="transparent" />
-                    <Text style={{ fontSize: 13, fontFamily: authFont.semibold, color: selected ? authColors.primary : authColors.onSurfaceVariant }}>{category.name}</Text>
-                  </Pressable>
-                );
-              })}
+            <View style={{ marginBottom: 16 }}>
+              <CategoryPicker tracking={tracking} disabled={locked} onRetry={form.retryTracking} onToggle={(id) => whileEditable(() => form.toggleCategory(id))} />
             </View>
             <Text style={[labelStyle, { marginBottom: 6 }]}>Preferred AI Coaching Style</Text>
-            <ChipGroup options={COACHING_STYLE_OPTIONS} value={coachingStyle} onSelect={setCoachingStyle} />
+            <ChipGroup options={COACHING_STYLE_OPTIONS} value={answers.coaching_style} disabled={locked} onSelect={(value) => setAnswer('coaching_style', value)} />
+            <FieldNote text={notes.coaching_style} />
           </View>
 
           {error ? <Text style={{ fontSize: 14, fontFamily: authFont.regular, color: authColors.error }}>{error}</Text> : null}
 
           <Pressable
-            disabled={saving}
+            disabled={busy !== null}
             onPress={() => void save()}
             style={({ pressed }) => [
               { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: authColors.primary, paddingVertical: 16, borderRadius: 14 },
               pressed && { opacity: 0.9 },
             ]}>
-            {saving ? (
+            {locked ? (
               <ActivityIndicator color={authColors.onPrimary} />
             ) : (
               <>

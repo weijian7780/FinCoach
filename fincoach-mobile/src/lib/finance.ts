@@ -1,3 +1,4 @@
+import { fetchAllRows } from '@/lib/pagination';
 import { supabase } from '@/lib/supabase';
 import type { Budget, Category } from '@/lib/types';
 
@@ -10,16 +11,21 @@ export function currentMonthStart() {
 
 // ---------- CATEGORY (shared lookup) ----------
 export async function fetchCategories() {
-  const { data, error } = await supabase.from('categories').select('*').order('id', { ascending: true });
-  if (error) throw error;
-  return (data ?? []) as Category[];
+  return fetchAllRows<Category>(() => supabase
+    .from('categories')
+    .select('*', { count: 'exact' })
+    .order('id', { ascending: true }));
 }
 
 // ---------- USER_CATEGORIES (which categories the user tracks) ----------
+// Saving replaces the whole set, so a cut-off list must never look complete.
 export async function fetchTrackedCategoryIds(userId: string) {
-  const { data, error } = await supabase.from('user_categories').select('category_id').eq('user_id', userId);
-  if (error) throw error;
-  return (data ?? []).map((row) => row.category_id as number);
+  const rows = await fetchAllRows<{ id: number }>(() => supabase
+    .from('user_categories')
+    .select('id:category_id', { count: 'exact' })
+    .eq('user_id', userId)
+    .order('category_id', { ascending: true }));
+  return rows.map((row) => row.id);
 }
 
 // Replace the user's tracked set with exactly `categoryIds`.
