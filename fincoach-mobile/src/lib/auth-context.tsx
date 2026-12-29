@@ -6,14 +6,14 @@ import * as WebBrowser from 'expo-web-browser';
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { deactivateDevice } from '@/lib/alerts';
 import { isSessionEnded, retryDelay, SIGN_IN_NOT_FINISHED } from '@/lib/auth-recovery';
 import { clearSession, findUnfinishedSignOut, readSession, savedSessionOwner, within, type SessionRead } from '@/lib/auth-session';
 import { runEligibleAutomaticBackup } from '@/lib/backup-orchestrator';
 import { googleAuthWebClientId, isGoogleOAuthConfigured, isSupabaseConfigured } from '@/lib/env';
 import { clearCurrentExportUnlessOwner } from '@/lib/export-files';
-import { getCurrentExpoPushToken, setCurrentExpoPushToken } from '@/lib/notification-platform';
+import { setCurrentExpoPushToken } from '@/lib/notification-platform';
 import { forgetPendingSignOut, rememberPendingSignOut, type SignOutScope } from '@/lib/pending-sign-out';
+import { removeThisPhone } from '@/lib/phone-registration';
 import { ensureProfile, fetchProfile } from '@/lib/profile';
 import { holds, judgeSave, NOT_CONFIRMED, saveProfile, STILL_SAVING, type ProfileSaveResult } from '@/lib/profile-save';
 import { hadSavedSession, supabase } from '@/lib/supabase';
@@ -66,7 +66,6 @@ type AuthContextValue = {
   updateProfile: (patch: ProfileUpdate, seen?: ProfileUpdate, mayStillSend?: () => boolean) => Promise<ProfileSaveResult>;
 };
 
-const DEVICE_REMOVAL_WAIT_MS = 3000;
 // Longer than the SDK keeps retrying a renewal, so this only runs out on a stuck connection.
 const PREVIOUS_SIGN_OUT_WAIT_MS = 30_000;
 // A screen waits this long for an earlier profile save. The save itself goes on.
@@ -224,11 +223,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // First of all, so that closing the app at any moment from here on cannot undo the logout.
       userId ??= await savedSessionOwner();
       if (userId) await rememberPendingSignOut({ userId, scope });
-      const pushToken = getCurrentExpoPushToken();
-      if (scope === 'global' && pushToken) {
-        // Logout must still complete while offline; token reassignment is also enforced on next login.
-        await within(deactivateDevice(pushToken), DEVICE_REMOVAL_WAIT_MS);
-      }
+      // Ends within three seconds also while offline; token reassignment is also enforced on next login.
+      if (scope === 'global') await removeThisPhone(userId);
       const { removed, serverConfirmed, settled } = await clearSession(scope);
       previousSignOut.current = settled;
       confirmed.current ||= serverConfirmed;

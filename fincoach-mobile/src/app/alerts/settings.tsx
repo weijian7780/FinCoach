@@ -1,14 +1,14 @@
 import { DateTimePicker as ExpoDateTimePicker } from '@expo/ui/community/datetime-picker';
 import { MaterialIcons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText as Text } from '@/components/ui/app-text';
 import { appDialog } from '@/components/ui/app-dialog';
 import { authColors, authFont } from '@/constants/auth-theme';
-import { ensureNotificationPreferences, saveNotificationPreferences } from '@/lib/alerts';
+import { changedSettings, ensureNotificationPreferences, saveNotificationPreferences } from '@/lib/alerts';
 import {
   BUDGET_WARNING_PERCENT_OPTIONS,
   DEFAULT_BUDGET_WARNING_PERCENT,
@@ -47,6 +47,11 @@ function normalizePreferenceTimes(preferences: NotificationPreferences): Notific
   };
 }
 
+/** Whether the phone shows notifications of FinCoach, or null when it does not say. */
+function readPhonePermission(): Promise<boolean | null> {
+  return loadNotificationSdk().then(async (sdk) => (await sdk.getPermissionsAsync()).status === 'granted').catch(() => null);
+}
+
 function dateForTime(value: string) {
   const normalized = normalizeReminderTime(value) ?? '09:00';
   const [hour, minute] = normalized.split(':').map(Number);
@@ -60,73 +65,127 @@ function timeForDate(value: Date) {
 }
 
 export default function NotificationSettingsScreen() {
-  const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const userId = session?.user.id;
-  const [preferences, setPreferences] = useState<NotificationPreferences | null>(null);
+  // Another account gets a new page, so nothing still loading or saving carries over.
+  return <NotificationSettings key={userId ?? 'signed-out'} userId={userId} />;
+}
+
+function NotificationSettings({ userId }: { userId?: string }) {
+  const insets = useSafeAreaInsets();
+  /** The settings as the server last gave them. */
+  const [confirmed, setConfirmed] = useState<NotificationPreferences | null>(null);
+  /** A choice that is being saved, and the version of the settings it was made on. */
+  const [pending, setPending] = useState<{ patch: NotificationPreferencesUpdate; version: string } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [phoneEnabled, setPhoneEnabled] = useState<boolean | null>(null);
   const [sheetKind, setSheetKind] = useState<SheetKind | null>(null);
   const [sheetPage, setSheetPage] = useState<SheetPage>('main');
   const [draft, setDraft] = useState<NotificationPreferences | null>(null);
+  /** The settings the sheet was opened with, to tell what was changed on it. */
+  const [opened, setOpened] = useState<NotificationPreferences | null>(null);
   const [warningPercent, setWarningPercent] = useState(DEFAULT_BUDGET_WARNING_PERCENT);
   const [warningSheetOpen, setWarningSheetOpen] = useState(false);
+  // Only the newest read counts.
+  const lastRead = useRef(0);
+  // Counts requests and answers, to know which of them overlapped.
+  const clock = useRef(0);
+  const lastAnswer = useRef({ at: 0, version: '' });
+  const lastPermissionRead = useRef(0);
+  const shown = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
-  const load = useCallback(async () => {
+  // The choice is shown before the answer comes. Once the server has another version, that one tells
+  // what is true: it has this choice already, or somebody else has changed the settings.
+  const preferences = confirmed && pending?.version === confirmed.updated_at ? { ...confirmed, ...pending.patch } : confirmed;
+  const saving = pending !== null;
+
+  /** Shows settings from the server, unless a newer answer is there already. An answer to a request
+   * that began after the last one is newer. When they overlapped, the version decides: its text sorts
+   * by time down to the microsecond, which a Date would lose. */
+  const showAnswer = useCallback((row: NotificationPreferences, began: number) => {
+    if (began < lastAnswer.current.at && row.updated_at < lastAnswer.current.version) return;
+    lastAnswer.current = { at: ++clock.current, version: row.updated_at };
+    setConfirmed(normalizePreferenceTimes(row));
+  }, []);
+
+  const readPermission = useCallback(async () => {
+    const read = ++lastPermissionRead.current;
+    const permission = await readPhonePermission();
+    if (read === lastPermissionRead.current) setPhoneEnabled(permission);
+  }, []);
+
+  /** `quietly` changes only the values: nothing blinks, and what is shown stays when it fails. */
+  const load = useCallback(async (quietly = false) => {
     if (!userId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const [savedPreferences, permission, savedWarningPercent] = await Promise.all([
-        ensureNotificationPreferences(userId),
-        loadNotificationSdk()
-          .then(async (sdk) => {
-            const status = await sdk.getPermissionsAsync();
-            return status.status === 'granted';
-          })
-          .catch(() => null),
-        loadBudgetWarningPercent(userId),
-      ]);
-      setPreferences(normalizePreferenceTimes(savedPreferences));
-      setWarningPercent(savedWarningPercent);
-      setPhoneEnabled(permission);
+    const read = ++lastRead.current;
+    const began = ++clock.current;
+    if (!quietly) {
+      setLoading(true);
+      setError(null);
     }
-    catch { setError('Could not load notification settings. Check your connection and try again.'); }
-    finally { setLoading(false); }
-  }, [userId]);
+    try {
+      const [savedPreferences, savedWarningPercent] = await Promise.all([
+        ensureNotificationPreferences(userId),
+        loadBudgetWarningPercent(userId),
+        readPermission(),
+      ]);
+      if (read !== lastRead.current) return;
+      shown.current = true;
+      showAnswer(savedPreferences, began);
+      setWarningPercent(savedWarningPercent);
+      setError(null);
+    }
+    catch {
+      if (read === lastRead.current && !(quietly && shown.current)) setError('Could not load notification settings. Check your connection and try again.');
+    }
+    finally { if (read === lastRead.current) setLoading(false); }
+  }, [readPermission, showAnswer, userId]);
 
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    void load();
+    return () => { lastRead.current += 1; };
+  }, [load]));
+
+  // Back from the phone's settings, or after a while: the permission and the settings may have changed.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void load(true); });
+    return () => subscription.remove();
+  }, [load]);
 
   function updateDraft<K extends keyof NotificationPreferences>(
     key: K,
     value: NotificationPreferences[K],
   ) {
-    setDraft((current) => current ? { ...current, [key]: value } : current);
+    // Not after Done was tapped, because that save would leave it out.
+    if (!saving) setDraft((current) => current ? { ...current, [key]: value } : current);
   }
 
-  async function persistPatch(patch: NotificationPreferencesUpdate) {
-    if (!userId || !preferences || saving) return false;
-    const previous = preferences;
-    setPreferences(normalizePreferenceTimes({ ...preferences, ...patch }));
-    setSaving(true);
-    try {
-      const saved = await saveNotificationPreferences(userId, patch);
-      setPreferences(normalizePreferenceTimes(saved));
-      return true;
-    } catch {
-      setPreferences(previous);
-      appDialog.open('Could not save', 'Check your connection and try again.');
-      return false;
-    } finally {
-      setSaving(false);
-    }
+  /** Saves these settings for the user who was looking at `seen`. The answer is null when they are
+   * saved, and otherwise the settings as they are now, as far as anybody knows. */
+  async function persistPatch(patch: NotificationPreferencesUpdate, seen: NotificationPreferences | null = preferences) {
+    if (!userId || !seen || !confirmed || saving) return seen;
+    const began = ++clock.current;
+    setPending({ patch, version: confirmed.updated_at });
+    const result = await saveNotificationPreferences(seen, patch, { stillOpen: () => mounted.current });
+    if (!mounted.current) return null;
+    const answer = result.status === 'saved' ? result.settings : result.latest;
+    if (answer) showAnswer(answer, began);
+    setPending(null);
+    if (result.status === 'saved') return null;
+    appDialog.open('Could not save', 'Check your connection and try again.');
+    return answer ? normalizePreferenceTimes(answer) : seen;
   }
 
   async function chooseWarningPercent(percent: number) {
     if (!userId) return;
     const previous = warningPercent;
+    lastRead.current += 1;
     setWarningPercent(percent);
     setWarningSheetOpen(false);
     try {
@@ -140,6 +199,7 @@ export default function NotificationSettingsScreen() {
   function openSheet(kind: SheetKind) {
     if (!preferences) return;
     setDraft({ ...preferences });
+    setOpened(preferences);
     setSheetPage('main');
     setSheetKind(kind);
   }
@@ -152,7 +212,7 @@ export default function NotificationSettingsScreen() {
   }
 
   async function saveSheet() {
-    if (!draft || !sheetKind) return;
+    if (!draft || !opened || !sheetKind) return;
     const reminderTime = normalizeReminderTime(
       sheetKind === 'savings'
         ? draft.savings_reminder_time
@@ -163,7 +223,7 @@ export default function NotificationSettingsScreen() {
       return;
     }
 
-    const patch: NotificationPreferencesUpdate = sheetKind === 'savings'
+    const answers: NotificationPreferencesUpdate = sheetKind === 'savings'
       ? {
         savings_enabled: draft.savings_enabled,
         savings_lead_days: draft.savings_lead_days,
@@ -178,7 +238,16 @@ export default function NotificationSettingsScreen() {
         spending_reminder_time: reminderTime,
       };
 
-    if (await persistPatch(patch)) closeSheet();
+    // Only what was changed here, so that another phone's change to the rest stays.
+    const patch = changedSettings(opened, answers);
+    const latest = Object.keys(patch).length ? await persistPatch(patch, opened) : null;
+    if (!latest) {
+      closeSheet();
+      return;
+    }
+    // The sheet stays open on the newest settings, with the user's own choices, so Done is a new decision.
+    setOpened(latest);
+    setDraft({ ...latest, ...patch });
   }
 
   return (

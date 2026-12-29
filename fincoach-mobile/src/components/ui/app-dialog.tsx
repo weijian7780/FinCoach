@@ -31,7 +31,7 @@ type AppDialogApi = {
 };
 
 type NativeAlertButton = { text?: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void };
-type NativeAlertOptions = { cancelable?: boolean; onDismiss?: () => void };
+type NativeAlertOptions = { cancelable?: boolean; onDismiss?: () => void; signal?: AbortSignal };
 type OpenDialog = (kind: AppDialogRequest['kind'], options: AppDialogOptions) => Promise<boolean>;
 
 const AppDialogContext = createContext<AppDialogApi | null>(null);
@@ -64,6 +64,7 @@ export const appDialog = {
       tone: inferTone(title, buttons),
       cancelable: nativeOptions.cancelable,
       onDismiss: nativeOptions.onDismiss,
+      signal: nativeOptions.signal,
     }) ?? Promise.resolve(false);
   },
 };
@@ -81,7 +82,16 @@ export function AppDialogProvider({ children }: PropsWithChildren) {
   const nextId = useRef(1);
 
   const openDialog = useCallback<OpenDialog>((kind, options) => new Promise((resolve) => {
-    dispatch({ type: 'enqueue', request: { id: nextId.current++, kind, options, resolve } });
+    if (options.signal?.aborted) {
+      resolve(false);
+      return;
+    }
+    const id = nextId.current++;
+    options.signal?.addEventListener('abort', () => {
+      resolve(false);
+      dispatch({ type: 'cancel', id });
+    });
+    dispatch({ type: 'enqueue', request: { id, kind, options, resolve } });
   }), []);
 
   useEffect(() => {
@@ -97,7 +107,8 @@ export function AppDialogProvider({ children }: PropsWithChildren) {
 
   const request = state.active;
   const finish = useCallback((value: boolean, button?: AppDialogButton) => {
-    if (!request) return;
+    // A tap on a dialog that was just taken away must not answer the next one.
+    if (!request || request.options.signal?.aborted) return;
     request.resolve(value);
     dispatch({ type: 'advance' });
     void button?.onPress?.();

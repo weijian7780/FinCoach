@@ -1,7 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, SectionList, StyleSheet, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Pressable, RefreshControl, SectionList, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AlertCard } from '@/components/notifications/alert-card';
@@ -28,6 +28,11 @@ function loadErrorMessage(error: unknown) {
   return 'Could not load alerts. Check your connection and try again.';
 }
 
+/** Whether the user has turned notifications off on this phone. */
+function readPermissionDenied(): Promise<boolean> {
+  return loadNotificationSdk().then(async (sdk) => (await sdk.getPermissionsAsync()).status === 'denied').catch(() => false);
+}
+
 export default function AlertsScreen() {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
@@ -38,6 +43,13 @@ export default function AlertsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [permissionDenied, setPermissionDenied] = useState(false);
+  // Only the newest answer counts.
+  const lastPermissionRead = useRef(0);
+  const readPermission = useCallback(async () => {
+    const read = ++lastPermissionRead.current;
+    const denied = await readPermissionDenied();
+    if (read === lastPermissionRead.current) setPermissionDenied(denied);
+  }, []);
 
   const load = useCallback(async (refresh = false) => {
     if (!userId) return;
@@ -45,21 +57,23 @@ export default function AlertsScreen() {
     else setLoading(true);
     setError(null);
     try {
-      const [alerts, sdk] = await Promise.all([fetchAlerts(userId), loadNotificationSdk().catch(() => null)]);
+      const [alerts] = await Promise.all([fetchAlerts(userId), readPermission()]);
       setItems(alerts);
-      if (sdk) {
-        const permission = await sdk.getPermissionsAsync();
-        setPermissionDenied(permission.status === 'denied');
-      }
     } catch (cause) {
       setError(loadErrorMessage(cause));
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [userId]);
+  }, [readPermission, userId]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
+
+  // Back from the phone's settings, where the user may have turned notifications on.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => { if (state === 'active') void readPermission(); });
+    return () => subscription.remove();
+  }, [readPermission]);
 
   useFocusEffect(useCallback(() => {
     if (!userId) return;

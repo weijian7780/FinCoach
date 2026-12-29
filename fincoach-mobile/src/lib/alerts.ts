@@ -1,9 +1,9 @@
+import { normalizeReminderTime } from './alerts-domain';
 import { supabase } from './supabase';
 import type {
   AlertRecord,
   AlertWriteInput,
   BillReminder,
-  BillReminderWriteInput,
   NotificationPreferences,
   NotificationPreferencesUpdate,
 } from './types';
@@ -29,7 +29,7 @@ type FunctionResult = { data: unknown; error: unknown };
 export type AlertDataClient = {
   from: (table: string) => AlertQuery;
   functions: {
-    invoke: (name: string, options: { body: Record<string, unknown> }) => Promise<FunctionResult>;
+    invoke: (name: string, options: { body: Record<string, unknown>; signal?: AbortSignal }) => Promise<FunctionResult>;
   };
 };
 
@@ -60,19 +60,6 @@ function requireRow<T>(data: unknown, message: string): T {
   return data as T;
 }
 
-function reminderPayload(input: BillReminderWriteInput): Record<string, unknown> {
-  return {
-    type: 'bill',
-    title: input.title.trim(),
-    amount: input.amount,
-    due_at: input.due_at,
-    lead_days: input.lead_days,
-    recurrence: input.recurrence,
-    recurrence_anchor_day: input.recurrence_anchor_day,
-    enabled: input.enabled,
-  };
-}
-
 export async function fetchNotificationPreferences(
   userId: string,
   client: AlertDataClient = defaultClient,
@@ -98,6 +85,9 @@ export async function ensureNotificationPreferences(
     .insert({ user_id: userId, ...DEFAULT_NOTIFICATION_PREFERENCES })
     .select('*')
     .single();
+  // Another part of the app, or another phone, made them at the same moment.
+  const winner = isUniqueViolation(error) ? await fetchNotificationPreferences(userId, client) : null;
+  if (winner) return winner;
   throwIfError(error);
   return requireRow<NotificationPreferences>(
     data,
@@ -105,21 +95,60 @@ export async function ensureNotificationPreferences(
   );
 }
 
+/** True when the saved settings already say this. The database writes a time as "09:00:00". */
+function hasSettings(saved: NotificationPreferences, wanted: NotificationPreferencesUpdate): boolean {
+  const plain = (value: unknown) => (typeof value === 'string' ? normalizeReminderTime(value) ?? value : value);
+  return Object.entries(wanted).every(([key, value]) => plain(saved[key as keyof NotificationPreferences]) === plain(value));
+}
+
+/** These settings of a row. How often and on which day are one choice: with one of them comes the other. */
+function pickSettings(row: NotificationPreferencesUpdate, names: string[]): NotificationPreferencesUpdate {
+  const schedule = ['spending_frequency', 'spending_weekday'];
+  const whole = names.some((name) => schedule.includes(name)) ? [...names, ...schedule] : names;
+  return Object.fromEntries(whole.map((name) => [name, row[name as keyof NotificationPreferencesUpdate]]));
+}
+
+/** The answers that differ from the settings the user started with, to save only what they changed. */
+export function changedSettings(opened: NotificationPreferences, answers: NotificationPreferencesUpdate): NotificationPreferencesUpdate {
+  const names = Object.keys(answers) as (keyof NotificationPreferencesUpdate)[];
+  return pickSettings(answers, names.filter((name) => answers[name] !== opened[name]));
+}
+
+export type SettingsSaveResult =
+  | { status: 'saved'; settings: NotificationPreferences }
+  /** `latest` are the settings as they are now, when they could be read. */
+  | { status: 'failed'; latest?: NotificationPreferences };
+
+/** Saves only these settings, for somebody who was looking at `seen`. A change that another phone
+ * made to other settings is kept. One to these settings is never replaced: the user has not seen it. */
 export async function saveNotificationPreferences(
-  userId: string,
+  seen: NotificationPreferences,
   updates: NotificationPreferencesUpdate,
-  client: AlertDataClient = defaultClient,
-): Promise<NotificationPreferences> {
-  const { data, error } = await client
-    .from('notification_preferences')
-    .upsert({ user_id: userId, ...updates }, { onConflict: 'user_id' })
-    .select('*')
-    .single();
-  throwIfError(error);
-  return requireRow<NotificationPreferences>(
-    data,
-    'Notification settings were saved but no row was returned.',
-  );
+  { client = defaultClient, stillOpen = () => true }: { client?: AlertDataClient; stillOpen?: () => boolean } = {},
+): Promise<SettingsSaveResult> {
+  let latest = seen;
+  let mayHaveArrived = false;
+  for (let attempt = 1; ; attempt += 1) {
+    const { data, error } = await client
+      .from('notification_preferences')
+      .update(updates)
+      .eq('user_id', seen.user_id)
+      .eq('updated_at', latest.updated_at)
+      .select('*')
+      .maybeSingle();
+    if (data) return { status: 'saved', settings: data as NotificationPreferences };
+    // A code is an answer of the database, so it refused this.
+    if (error && typeof error === 'object' && 'code' in error && error.code) return { status: 'failed' };
+    mayHaveArrived ||= Boolean(error);
+
+    const saved = await ensureNotificationPreferences(seen.user_id, client).catch(() => undefined);
+    if (!saved) return { status: 'failed' };
+    if (hasSettings(saved, updates)) return { status: 'saved', settings: saved };
+    // After a lost answer a new version can mean that this did arrive and somebody took it back.
+    const isTheirs = mayHaveArrived ? saved.updated_at !== latest.updated_at : !hasSettings(saved, pickSettings(seen, Object.keys(updates)));
+    if (isTheirs || attempt === 2 || !stillOpen()) return { status: 'failed', latest: saved };
+    latest = saved;
+  }
 }
 
 export async function fetchReminders(
@@ -149,64 +178,6 @@ export async function fetchReminder(
     .maybeSingle();
   throwIfError(error);
   return data as BillReminder | null;
-}
-
-export async function createReminder(
-  userId: string,
-  input: BillReminderWriteInput,
-  client: AlertDataClient = defaultClient,
-): Promise<BillReminder> {
-  const { data, error } = await client
-    .from('reminders')
-    .insert({ user_id: userId, ...reminderPayload(input) })
-    .select('*')
-    .single();
-  throwIfError(error);
-  return requireRow<BillReminder>(data, 'Reminder was created but no row was returned.');
-}
-
-export async function updateReminder(
-  reminderId: string,
-  userId: string,
-  input: BillReminderWriteInput,
-  client: AlertDataClient = defaultClient,
-): Promise<BillReminder> {
-  const { data, error } = await client
-    .from('reminders')
-    .update(reminderPayload(input))
-    .eq('id', reminderId)
-    .eq('user_id', userId)
-    .select('*')
-    .single();
-  throwIfError(error);
-  return requireRow<BillReminder>(data, 'Reminder was updated but no row was returned.');
-}
-
-export async function setReminderEnabled(
-  reminderId: string,
-  userId: string,
-  enabled: boolean,
-  client: AlertDataClient = defaultClient,
-): Promise<void> {
-  const { error } = await client
-    .from('reminders')
-    .update({ enabled })
-    .eq('id', reminderId)
-    .eq('user_id', userId);
-  throwIfError(error);
-}
-
-export async function deleteReminder(
-  reminderId: string,
-  userId: string,
-  client: AlertDataClient = defaultClient,
-): Promise<void> {
-  const { error } = await client
-    .from('reminders')
-    .delete()
-    .eq('id', reminderId)
-    .eq('user_id', userId);
-  throwIfError(error);
 }
 
 export async function fetchAlerts(
@@ -250,6 +221,23 @@ export async function markAlertRead(
     .eq('id', alertId)
     .eq('user_id', userId);
   throwIfError(error);
+}
+
+/** Marks the alert of a tapped notification as read and returns it, or null when this account has none. */
+export async function readTappedAlert(
+  alertId: string,
+  userId: string,
+  client: AlertDataClient = defaultClient,
+): Promise<AlertRecord | null> {
+  const { data, error } = await client
+    .from('alerts')
+    .update({ read_at: new Date().toISOString() })
+    .eq('id', alertId)
+    .eq('user_id', userId)
+    .select('*')
+    .maybeSingle();
+  throwIfError(error);
+  return data as AlertRecord | null;
 }
 
 export async function markAllAlertsRead(
@@ -317,8 +305,9 @@ type DeviceRegistrationResponse = {
 async function invokeDeviceAction(
   body: Record<string, unknown>,
   client: AlertDataClient,
+  signal?: AbortSignal,
 ): Promise<DeviceRegistrationResponse> {
-  const { data, error } = await client.functions.invoke('register-device', { body });
+  const { data, error } = await client.functions.invoke('register-device', { body, signal });
   throwIfError(error);
   return requireRow<DeviceRegistrationResponse>(data, 'Device registration returned no result.');
 }
@@ -328,18 +317,21 @@ export function registerDevice(
   platform: 'android' | 'ios',
   deviceName: string | null,
   client: AlertDataClient = defaultClient,
+  signal?: AbortSignal,
 ): Promise<DeviceRegistrationResponse> {
   return invokeDeviceAction(
     { action: 'register', expoPushToken, platform, deviceName },
     client,
+    signal,
   );
 }
 
 export function refreshDeviceRegistration(
   expoPushToken: string,
   client: AlertDataClient = defaultClient,
+  signal?: AbortSignal,
 ): Promise<DeviceRegistrationResponse> {
-  return invokeDeviceAction({ action: 'refresh', expoPushToken }, client);
+  return invokeDeviceAction({ action: 'refresh', expoPushToken }, client, signal);
 }
 
 export function deactivateDevice(

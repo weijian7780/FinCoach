@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import NetInfo from '@react-native-community/netinfo';
 import { AppText } from '@/components/ui/app-text';
 import { colors, radius, spacing } from '@/constants/design';
+import { AccountCovered } from '@/lib/account-cover';
 import { useAuth, type SignOutStatus } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
 
@@ -116,7 +117,7 @@ export function AccountAccessGate({ background, children }: PropsWithChildren<{ 
         importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
         pointerEvents={covered ? 'none' : 'auto'}
         style={styles.fill}>
-        {children}
+        <AccountCovered.Provider value={covered}>{children}</AccountCovered.Provider>
       </View>
     ) : null}
     {signingOut ? <SignOutPage status={signOutStatus} onCheck={checkSignOutAgain} onSignOut={finishSignOut} /> : covered ? (

@@ -16,6 +16,8 @@ export type AppDialogOptions = {
   buttons?: AppDialogButton[];
   cancelable?: boolean;
   onDismiss?: () => void;
+  /** Takes the dialog away, open or still waiting, when the screen it belongs to closes. */
+  signal?: AbortSignal;
 };
 
 export type AppDialogRequest = {
@@ -34,12 +36,16 @@ export const initialAppDialogState: AppDialogState = { active: null, pending: []
 
 export type AppDialogAction =
   | { type: 'enqueue'; request: AppDialogRequest }
-  | { type: 'advance' };
+  | { type: 'advance' }
+  | { type: 'cancel'; id: number };
 
 export function appDialogReducer(state: AppDialogState, action: AppDialogAction): AppDialogState {
   if (action.type === 'enqueue') {
     if (!state.active) return { active: action.request, pending: [] };
     return { ...state, pending: [...state.pending, action.request] };
+  }
+  if (action.type === 'cancel' && state.active?.id !== action.id) {
+    return { ...state, pending: state.pending.filter((request) => request.id !== action.id) };
   }
   const [active = null, ...pending] = state.pending;
   return { active, pending };

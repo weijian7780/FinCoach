@@ -43,6 +43,15 @@ describe('app dialog queue', () => {
     expect(state.pending).toEqual([]);
   });
 
+  test('takes a cancelled request out of its place and keeps the others in order', () => {
+    const third: AppDialogRequest = { ...first, id: 3 };
+    const all = [first, second, third].reduce((state, request) => appDialogReducer(state, { type: 'enqueue', request }), initialAppDialogState);
+    expect(appDialogReducer(all, { type: 'cancel', id: 1 })).toEqual({ active: second, pending: [third] });
+    expect(appDialogReducer(all, { type: 'cancel', id: 2 })).toEqual({ active: first, pending: [third] });
+    expect(appDialogReducer(all, { type: 'cancel', id: 9 })).toEqual(all);
+    expect(appDialogReducer(initialAppDialogState, { type: 'cancel', id: 1 })).toEqual(initialAppDialogState);
+  });
+
   test('returns to an empty state after the final request', () => {
     let state = appDialogReducer(initialAppDialogState, { type: 'enqueue', request: first });
     state = appDialogReducer(state, { type: 'advance' });

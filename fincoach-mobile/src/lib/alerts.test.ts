@@ -2,9 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createIdempotentAlert,
-  createReminder,
   deactivateDevice,
-  deleteReminder,
   dismissAlert,
   ensureNotificationPreferences,
   fetchAlerts,
@@ -16,8 +14,6 @@ import {
   refreshDeviceRegistration,
   registerDevice,
   saveNotificationPreferences,
-  setReminderEnabled,
-  updateReminder,
 } from './alerts';
 import type { AlertRecord, BillReminder, NotificationPreferences } from './types';
 
@@ -191,17 +187,23 @@ describe('notification preferences', () => {
     });
   });
 
-  it('upserts only the selected notification-type settings', async () => {
-    const { builder, client } = createClient({ single: { data: preferences } });
-    await saveNotificationPreferences(
-      'user-1',
-      { spending_enabled: false, spending_frequency: 'daily' },
-      client,
-    );
-    expect(builder.upsert).toHaveBeenCalledWith(
-      { user_id: 'user-1', spending_enabled: false, spending_frequency: 'daily' },
-      { onConflict: 'user_id' },
-    );
+  it('saves only the selected settings, onto the version of this owner that was read', async () => {
+    const { builder, client } = createClient({ maybeSingle: { data: { ...preferences, spending_enabled: false } } });
+    const updates = { spending_enabled: false, spending_frequency: 'daily' as const };
+    await expect(saveNotificationPreferences(preferences, updates, { client })).resolves.toMatchObject({ status: 'saved' });
+    expect(builder.update).toHaveBeenCalledExactlyOnceWith(updates);
+    expect(builder.eq.mock.calls).toEqual([['user_id', 'user-1'], ['updated_at', preferences.updated_at]]);
+  });
+
+  it('uses the settings that somebody else made at the same moment', async () => {
+    const { builder, client } = createClient({ single: { error: { code: '23505' } } });
+    builder.maybeSingle.mockResolvedValueOnce({ data: null, error: null }).mockResolvedValueOnce({ data: preferences, error: null });
+    await expect(ensureNotificationPreferences('user-1', client)).resolves.toEqual(preferences);
+  });
+
+  it('reports any other problem with the first settings', async () => {
+    const { client } = createClient({ single: { error: { code: '42501' } } });
+    await expect(ensureNotificationPreferences('user-1', client)).rejects.toEqual({ code: '42501' });
   });
 });
 
@@ -215,52 +217,6 @@ describe('bill reminders', () => {
       nullsFirst: false,
     });
     expect(builder.order).toHaveBeenNthCalledWith(2, 'due_at', { ascending: true });
-  });
-
-  it('creates a normalized owner reminder', async () => {
-    const { builder, client } = createClient({ single: { data: reminder } });
-    await createReminder(
-      'user-1',
-      {
-        title: ' Internet bill ',
-        amount: 129.9,
-        due_at: reminder.due_at,
-        lead_days: 3,
-        recurrence: 'monthly',
-        recurrence_anchor_day: 20,
-        enabled: true,
-      },
-      client,
-    );
-    expect(builder.insert).toHaveBeenCalledWith({
-      user_id: 'user-1',
-      type: 'bill',
-      title: 'Internet bill',
-      amount: 129.9,
-      due_at: reminder.due_at,
-      lead_days: 3,
-      recurrence: 'monthly',
-      recurrence_anchor_day: 20,
-      enabled: true,
-    });
-  });
-
-  it('updates, toggles, and deletes only an owner reminder', async () => {
-    const { builder, client } = createClient({ single: { data: reminder } });
-    await updateReminder('reminder-1', 'user-1', { ...reminder, title: 'WiFi' }, client);
-    expect(builder.eq).toHaveBeenCalledWith('user_id', 'user-1');
-
-    builder.eq.mockClear();
-    await setReminderEnabled('reminder-1', 'user-1', false, client);
-    expect(builder.update).toHaveBeenLastCalledWith({ enabled: false });
-    expect(builder.eq).toHaveBeenNthCalledWith(1, 'id', 'reminder-1');
-    expect(builder.eq).toHaveBeenNthCalledWith(2, 'user_id', 'user-1');
-
-    builder.eq.mockClear();
-    await deleteReminder('reminder-1', 'user-1', client);
-    expect(builder.delete).toHaveBeenCalled();
-    expect(builder.eq).toHaveBeenNthCalledWith(1, 'id', 'reminder-1');
-    expect(builder.eq).toHaveBeenNthCalledWith(2, 'user_id', 'user-1');
   });
 });
 

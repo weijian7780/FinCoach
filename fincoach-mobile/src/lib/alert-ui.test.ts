@@ -74,7 +74,7 @@ describe('Alert and reminder UI', () => {
 
   test('reminder times use the Expo native dialog instead of manual entry', () => {
     const picker = read('src', 'components', 'notifications', 'time-picker-field.tsx');
-    const manage = read('src', 'app', 'alerts', 'reminders', 'manage.tsx');
+    const manage = read('src', 'components', 'notifications', 'reminder-form-screen.tsx');
 
     expect(picker).toContain("@expo/ui/community/datetime-picker");
     expect(picker).toContain('mode="time"');
@@ -85,29 +85,9 @@ describe('Alert and reminder UI', () => {
     expect(manage).not.toContain('keyboardType="numbers-and-punctuation"');
   });
 
-  test('bill reminder screens support history, CRUD and recurrence', () => {
-    const list = read('src', 'app', 'alerts', 'reminders.tsx');
-    const renderedList = read('src', 'components', 'notifications', 'reminders-list-screen.tsx');
-    const manage = read('src', 'app', 'alerts', 'reminders', 'manage.tsx');
-
-    expect(list).toContain('fetchReminders');
-    expect(list).toContain('setReminderEnabled');
-    expect(list).toContain('Upcoming bill reminders');
-    expect(list).toContain("'/alerts/reminders/manage'");
-    expect(renderedList).toContain('RemindersListScreen');
-    expect(renderedList).toContain('fetchReminders');
-    expect(renderedList).toContain("'/alerts/reminders/manage'");
-    expect(renderedList).not.toContain('styles.moduleTabs');
-    expect(renderedList).not.toContain('accessibilityRole="tab"');
-    expect(renderedList).not.toContain("router.replace('/alerts'");
-    expect(manage).toContain('createReminder');
-    expect(manage).toContain('updateReminder');
-    expect(manage).toContain('deleteReminder');
-    expect(manage).toContain('validateBillReminderInput');
-    expect(manage).toContain('DateField');
-    expect(manage).toContain('recurrence_anchor_day');
-    expect(manage).toContain('Weekly');
-    expect(manage).toContain('Monthly');
-    expect(manage).toContain('Yearly');
+  // What the two screens do is tested in components/notifications/reminder-screens.test.tsx.
+  test('the reminder routes show the list and the form', () => {
+    expect(read('src', 'app', 'alerts', 'reminders.tsx')).toContain('<RemindersListScreen />');
+    expect(read('src', 'app', 'alerts', 'reminders', 'manage.tsx')).toContain('<ReminderFormScreen />');
   });
 });
