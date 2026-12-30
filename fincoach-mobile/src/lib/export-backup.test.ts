@@ -226,13 +226,71 @@ describe('private backup operations', () => {
 });
 
 describe('stale backup cleanup', () => {
-  test('deletes unfinished backups past the cutoff instead of only marking them failed', async () => {
-    const stale = { id: 'backup-9', user_id: 'user-1', status: 'processing', storage_path: 'user-1/automatic/b9.json' };
-    const { client, rpc, storageBucket } = createClient({ backups: { data: [stale] } });
+  const cutoff = '2026-10-21T00:00:00.000Z';
+  const stale = { id: 'backup-9', user_id: 'user-1', status: 'processing', storage_path: 'user-1/automatic/b9.json', created_at: '2026-10-19T00:00:00Z' };
+
+  test('marks an abandoned backup under its own conditions before removing any file', async () => {
+    const { client, rpc, from, storageBucket } = createClient({ backups: { data: [stale] } });
     const { reconcileStaleRecords } = await import('./export-backup');
-    await reconcileStaleRecords('user-1', '2026-10-21T00:00:00.000Z', client);
-    expect(rpc).toHaveBeenCalledWith('begin_financial_backup_delete_v2', { backup_record_id: 'backup-9' });
+    await reconcileStaleRecords('user-1', cutoff, client);
+    const mark = from.mock.results[2].value as ReturnType<typeof createBuilder>;
+    expect(mark.update).toHaveBeenCalledWith({ status: 'failed', cleanup_warning: 'Deletion pending' });
+    expect(mark.eq.mock.calls).toEqual([['id', 'backup-9'], ['user_id', 'user-1']]);
+    expect(mark.in).toHaveBeenCalledWith('status', ['pending', 'processing']);
+    expect(mark.lte).toHaveBeenCalledWith('created_at', '2026-10-20T00:00:00.000Z');
+    expect(rpc).not.toHaveBeenCalled();
     expect(storageBucket.remove).toHaveBeenCalledWith(['user-1/automatic/b9.json']);
+    const removal = from.mock.results[3].value as ReturnType<typeof createBuilder>;
+    expect(removal.delete).toHaveBeenCalled();
+    expect(removal.eq).toHaveBeenCalledWith('cleanup_warning', 'Deletion pending');
+  });
+
+  test('touches nothing when no row was marked', async () => {
+    const { client, from, storageBucket } = createClient();
+    // The list still shows it, but the conditional mark finds it completed.
+    from.mockImplementation(() => createBuilder({ data: from.mock.calls.length === 2 ? [stale] : [] }));
+    const { reconcileStaleRecords } = await import('./export-backup');
+    await reconcileStaleRecords('user-1', cutoff, client);
+    expect(from).toHaveBeenCalledTimes(3);
+    expect(storageBucket.list).not.toHaveBeenCalled();
+    expect(storageBucket.remove).not.toHaveBeenCalled();
+  });
+});
+
+describe('late writes', () => {
+  test.each([
+    [{ status: 'processing' as const }, ['pending', 'processing']],
+    [{ storage_path: 'user-1/manual/b.json' }, ['pending', 'processing']],
+    [{ last_restore_status: 'processing' as const }, ['completed']],
+    [{ cleanup_warning: null }, ['completed']],
+  ])('%j is written only to a backup that is %j', async (updates, statuses) => {
+    const { client, builders } = createClient({ backups: { data: { id: 'b' } } });
+    const { updateBackupRecord } = await import('./export-backup');
+    await updateBackupRecord('b', 'user-1', updates, client);
+    expect(builders.get('backups')!.in).toHaveBeenCalledWith('status', statuses);
+  });
+
+  test('a backup that changed meanwhile gives a clear message', async () => {
+    const { client } = createClient({ backups: { error: { code: 'PGRST116', message: 'Cannot coerce the result to a single JSON object' } } });
+    const { updateBackupRecord } = await import('./export-backup');
+    await expect(updateBackupRecord('b', 'user-1', { status: 'processing' }, client)).rejects.toThrow('This backup changed or is no longer available.');
+  });
+
+  test('only an unfinished export can be marked as failed', async () => {
+    const { client, builders } = createClient({ data_exports: { data: { id: 'e' } } });
+    const { updateDataExport } = await import('./export-backup');
+    await updateDataExport('e', 'user-1', { status: 'failed' }, client);
+    expect(builders.get('data_exports')!.in).toHaveBeenCalledWith('status', ['pending', 'processing']);
+  });
+
+  test.each([['completed', true], ['processing', false]])('a lost completion reply with the export stored as %s', async (status, succeeds) => {
+    const { client, from } = createClient();
+    const write = createBuilder({ error: { message: 'Network request failed', code: '' } });
+    from.mockReturnValueOnce(write).mockReturnValueOnce(createBuilder({ data: { status } }));
+    const { completeDataExport } = await import('./export-backup');
+    const completion = completeDataExport('e', 'user-1', 10, client);
+    if (succeeds) await expect(completion).resolves.toBeUndefined();
+    else await expect(completion).rejects.toMatchObject({ message: 'Network request failed' });
   });
 });
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { BackupBusyError, holdAutomaticBackup, runBackupJob } from './backup-activity';
 import { serializeBackupDocument } from './export-backup-domain';
 import {
   downloadAndValidateBackup,
@@ -7,6 +8,7 @@ import {
   runEligibleAutomaticBackup,
   type BackupOrchestratorDependencies,
 } from './backup-orchestrator';
+import type { BackupRecord } from './types';
 
 vi.mock('expo-constants', () => ({ default: { expoConfig: { version: '1.0.0' } } }));
 vi.mock('expo-crypto', () => ({
@@ -256,5 +258,101 @@ describe('cloud backup orchestration', () => {
     clock += 6 * 60 * 60 * 1000;
     await expect(runEligibleAutomaticBackup('user-retry', deps)).rejects.toThrow('attachment missing');
     expect(deps.createBackupRecord).toHaveBeenCalledTimes(2);
+  });
+});
+
+// Safe outcomes for the review of 2026-12-28. The names give its check numbers.
+describe('automatic backup and the switch', () => {
+  test('A01 switching it off during a slow check stops the backup before a record is made', async () => {
+    const deps = dependencies();
+    let enabled = true;
+    vi.mocked(deps.fetchAutoBackupEnabled).mockImplementation(async () => enabled);
+    vi.mocked(deps.fetchBackups).mockImplementation(async () => { enabled = false; return []; });
+    await expect(runEligibleAutomaticBackup('user-a01', deps)).resolves.toBeNull();
+    expect(deps.createBackupRecord).not.toHaveBeenCalled();
+    // It was not a failure, so switching it on again works at once instead of after six hours.
+    enabled = true;
+    vi.mocked(deps.fetchBackups).mockResolvedValue([]);
+    await expect(runEligibleAutomaticBackup('user-a01', deps)).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  test('A01 a tap on "off" that is still being saved counts already', async () => {
+    const deps = dependencies();
+    const release = holdAutomaticBackup('user-hold');
+    await expect(runEligibleAutomaticBackup('user-hold', deps)).resolves.toBeNull();
+    expect(deps.fetchAutoBackupEnabled).not.toHaveBeenCalled();
+    // The server never confirmed the tap, so the saved "on" counts again.
+    release();
+    await expect(runEligibleAutomaticBackup('user-hold', deps)).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  test('a backup that is already uploading when it is switched off is finished', async () => {
+    const deps = dependencies();
+    let enabled = true;
+    vi.mocked(deps.fetchAutoBackupEnabled).mockImplementation(async () => enabled);
+    vi.mocked(deps.uploadBackupObject).mockImplementation(async (path) => { enabled = false; return { path }; });
+    await expect(runEligibleAutomaticBackup('user-uploading', deps)).resolves.toMatchObject({ status: 'completed' });
+  });
+
+  test('it steps aside for a running backup, restore or deletion and tries again next time', async () => {
+    const deps = dependencies();
+    await runBackupJob('user-busy', async () => {
+      await expect(runEligibleAutomaticBackup('user-busy', deps)).resolves.toBeNull();
+      await expect(performCloudBackup('user-busy', 'manual', deps)).rejects.toThrow(BackupBusyError);
+    });
+    expect(deps.createBackupRecord).not.toHaveBeenCalled();
+    await expect(runEligibleAutomaticBackup('user-busy', deps)).resolves.toMatchObject({ status: 'completed' });
+  });
+});
+
+describe('keeping five automatic backups', () => {
+  async function eightBackups(newestAt: string) {
+    const deps = dependencies();
+    const seed = await deps.updateBackupRecord('backup-1', 'user-1', {});
+    vi.mocked(deps.updateBackupRecord).mockClear();
+    const rows: BackupRecord[] = Array.from({ length: 8 }, (_, day) => {
+      const at = new Date(Date.parse(newestAt) - day * 24 * 60 * 60 * 1000).toISOString();
+      return { ...seed, id: `auto-${day}`, created_at: at, completed_at: at };
+    });
+    const manual: BackupRecord = { ...seed, id: 'manual', backup_type: 'manual', created_at: '2026-01-01T00:00:00Z' };
+    vi.mocked(deps.fetchBackups).mockResolvedValue([...rows, manual]);
+    return { deps, rows };
+  }
+  const deleted = (deps: BackupOrchestratorDependencies) => vi.mocked(deps.deleteBackup).mock.calls.map(([record]) => record.id);
+
+  test('A03 the newest five and every manual backup stay', async () => {
+    const { deps } = await eightBackups('2026-07-16T06:00:00Z');
+    await runEligibleAutomaticBackup('user-keep', deps);
+    expect(deleted(deps)).toEqual(['auto-5', 'auto-6', 'auto-7']);
+    expect(deps.updateBackupRecord).not.toHaveBeenCalled();
+  });
+
+  test('A04 one backup that cannot be removed does not stop the others, and the warning stays', async () => {
+    const { deps, rows } = await eightBackups('2026-07-16T06:00:00Z');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.mocked(deps.deleteBackup).mockImplementation(async ({ id }) => { if (id === 'auto-5') throw new Error('locked'); });
+    await runEligibleAutomaticBackup('user-keep', deps);
+    expect(deleted(deps)).toEqual(['auto-5', 'auto-6', 'auto-7']);
+    expect(deps.updateBackupRecord).toHaveBeenCalledWith('auto-0', 'user-keep', { cleanup_warning: 'Backup completed. Older backup cleanup will retry later.' });
+
+    // Next time only auto-5 is left. The warning goes when that one is gone too.
+    rows[0].cleanup_warning = 'Backup completed. Older backup cleanup will retry later.';
+    vi.mocked(deps.fetchBackups).mockResolvedValue(rows.slice(0, 6));
+    vi.mocked(deps.updateBackupRecord).mockClear();
+    await runEligibleAutomaticBackup('user-keep', deps);
+    expect(deps.updateBackupRecord).not.toHaveBeenCalled();
+    vi.mocked(deps.deleteBackup).mockResolvedValue(undefined);
+    await runEligibleAutomaticBackup('user-keep', deps);
+    expect(deps.updateBackupRecord).toHaveBeenCalledWith('auto-0', 'user-keep', { cleanup_warning: null });
+  });
+
+  test('A04 the same holds right after a new backup, which stays completed', async () => {
+    const { deps } = await eightBackups('2026-07-10T06:00:00Z');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    vi.mocked(deps.deleteBackup).mockRejectedValueOnce(new Error('locked'));
+    const completed = await runEligibleAutomaticBackup('user-keep', deps);
+    expect(completed).toMatchObject({ id: 'backup-1', status: 'completed', cleanup_warning: expect.stringContaining('retry later') });
+    // The new one is the first of the five.
+    expect(deleted(deps)).toEqual(['auto-4', 'auto-5', 'auto-6', 'auto-7']);
   });
 });

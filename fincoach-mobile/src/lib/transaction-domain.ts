@@ -1,4 +1,4 @@
-import { formatMoney, parseMoney } from '@/lib/savings-domain';
+import { formatMoney, parseAmount, parseMoney } from '@/lib/savings-domain';
 import type { Category, Profile, TransactionWithCategory, TransactionWriteInput } from '@/lib/types';
 
 export type TransactionType = 'expense' | 'income';
@@ -30,7 +30,7 @@ export function buildProfileIncomeDraft(profile: Pick<Profile, 'monthly_allowanc
 /** Advisory matching preserves genuine equal installments as separate payments. */
 export function findSimilarIncomeEntries(entries: TransactionWithCategory[], draft: TransactionFormInput) {
   return entries.filter((entry) => entry.category.type === 'income' && entry.category_id === draft.categoryId
-    && Number(entry.amount) === parseMoney(draft.amount)
+    && Number(entry.amount) === parseAmount(draft.amount)
     && entry.transaction_date.slice(0, 7) === draft.transactionDate.slice(0, 7)
     && entry.source.trim().toLowerCase() === draft.source.trim().toLowerCase());
 }
@@ -58,7 +58,7 @@ export function validateTransactionInput(
   today: string,
 ): TransactionFieldErrors {
   const errors: TransactionFieldErrors = {};
-  const amount = parseMoney(input.amount);
+  const amount = parseAmount(input.amount);
   const source = input.source.trim();
   const category = categories.find((candidate) => candidate.id === input.categoryId);
 

@@ -26,8 +26,9 @@ export default function ProfileScreen() {
   const userId = session?.user.id;
 
   async function handleLogout() {
-    await signOut();
-    router.replace('/auth/login');
+    const result = await signOut();
+    // When the saved session is still on the phone, the account gate stays closed and offers a retry.
+    if (result.ok) router.replace('/auth/login');
   }
 
   function handleResetProfile() {

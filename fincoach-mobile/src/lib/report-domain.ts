@@ -295,7 +295,9 @@ export function compileFinancialReport(
     .map((item) => item.amount));
   const savingsCurrent = sumMoney(source.savingsGoals.map((item) => item.current_amount));
   const savingsTarget = sumMoney(source.savingsGoals.map((item) => item.target_amount));
-  const savingsPercentage = savingsTarget > 0 ? round((savingsCurrent / savingsTarget) * 100) : 0;
+  const savingsProgress = savingsTarget > 0 ? round((savingsCurrent / savingsTarget) * 100) : 0;
+  // Only savings that really reached the target say 100%.
+  const savingsPercentage = savingsCurrent < savingsTarget ? Math.min(99.99, savingsProgress) : savingsProgress;
 
   return {
     selection,

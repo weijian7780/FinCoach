@@ -4,7 +4,6 @@ import {
   FINCOACH_NOTIFICATION_CHANNELS,
   configureAndroidNotificationChannels,
   openNotificationSettings,
-  routeFromNotificationResponse,
   registerForPushNotifications,
   subscribeToNotificationEvents,
 } from './notification-platform';
@@ -110,20 +109,6 @@ describe('Android notification registration', () => {
 });
 
 describe('notification listeners and settings', () => {
-  it('accepts only internal notification routes', () => {
-    expect(
-      routeFromNotificationResponse({
-        notification: { request: { content: { data: { url: '/budget?month=2026-07-01' } } } },
-      }),
-    ).toBe('/budget?month=2026-07-01');
-    expect(
-      routeFromNotificationResponse({
-        notification: { request: { content: { data: { url: 'https://evil.example' } } } },
-      }),
-    ).toBe('/alerts');
-    expect(routeFromNotificationResponse(null)).toBe('/alerts');
-  });
-
   it('subscribes and removes both notification listeners', () => {
     const { sdk, removeReceived, removeResponse } = createSdk();
     const cleanup = subscribeToNotificationEvents(sdk, vi.fn(), vi.fn());

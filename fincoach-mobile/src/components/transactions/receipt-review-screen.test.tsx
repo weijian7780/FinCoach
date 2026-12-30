@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({ draft: null as any, save: vi.fn(), clear: vi.f
 vi.mock('@expo/vector-icons', () => ({ MaterialIcons: 'Icon' }));
 vi.mock('expo-image', () => ({ Image: 'Image' }));
 vi.mock('expo-router', () => ({ router: { replace: mocks.replace, back: vi.fn() }, useNavigation: () => ({ reset: mocks.reset }) }));
-vi.mock('react-native', () => ({ ActivityIndicator: 'ActivityIndicator', KeyboardAvoidingView: 'KeyboardAvoidingView',
+vi.mock('react-native', () => ({ BackHandler: { addEventListener: () => ({ remove: vi.fn() }) }, ActivityIndicator: 'ActivityIndicator', KeyboardAvoidingView: 'KeyboardAvoidingView',
   Platform: { OS: 'android' }, Pressable: 'Pressable', ScrollView: 'ScrollView', View: 'View' }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 24, bottom: 24 }) }));
 vi.mock('@/components/ui/app-text', () => ({ AppText: 'Text', AppTextInput: 'TextInput' }));

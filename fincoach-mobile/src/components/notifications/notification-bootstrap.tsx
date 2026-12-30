@@ -4,22 +4,12 @@ import { router } from 'expo-router';
 import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
-import {
-  ensureNotificationPreferences,
-  refreshDeviceRegistration,
-  registerDevice,
-} from '@/lib/alerts';
+import { ensureNotificationPreferences } from '@/lib/alerts';
 import { appDialog } from '@/components/ui/app-dialog';
 import { useAuth } from '@/lib/auth-context';
-import {
-  configureForegroundNotificationHandler,
-  getCurrentExpoPushToken,
-  loadNotificationSdk,
-  registerForPushNotifications,
-  routeFromNotificationResponse,
-  setCurrentExpoPushToken,
-  subscribeToNotificationEvents,
-} from '@/lib/notification-platform';
+import { configureForegroundNotificationHandler, loadNotificationSdk, subscribeToNotificationEvents } from '@/lib/notification-platform';
+import { followNotificationTap } from '@/lib/notification-tap';
+import { keepPhoneRegistered } from '@/lib/phone-registration';
 
 function askForNotificationPermission(): Promise<boolean> {
   return new Promise((resolve) => {
@@ -47,14 +37,17 @@ export function NotificationBootstrap() {
       .then((sdk) => {
         if (disposed) return;
         configureForegroundNotificationHandler(sdk);
+        // The phone keeps the last tap, so one from before the login is followed after it.
+        if (!userId) return;
 
-        const navigate = (response: unknown) => {
-          router.push(routeFromNotificationResponse(response) as never);
+        const follow = async (response: unknown) => {
+          const route = await followNotificationTap(sdk, response, userId);
+          if (route && !disposed) router.push(route as never);
         };
-        removeListeners = subscribeToNotificationEvents(sdk, () => {}, navigate);
+        removeListeners = subscribeToNotificationEvents(sdk, () => {}, (response) => void follow(response));
 
         const initialResponse = sdk.getLastNotificationResponse?.();
-        if (initialResponse) navigate(initialResponse);
+        if (initialResponse) void follow(initialResponse);
       })
       .catch(() => {
         // Native notification support becomes available after rebuilding the app binary.
@@ -64,73 +57,26 @@ export function NotificationBootstrap() {
       disposed = true;
       removeListeners?.();
     };
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
     if (!userId) return;
-    const signedInUserId = userId;
+    // The settings decide what is sent, not whether this phone can receive it, so neither waits for the other.
+    ensureNotificationPreferences(userId).catch(() => { /* The settings page makes them too. */ });
 
-    let disposed = false;
-    let promptedThisSession = false;
-    const projectId =
-      Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId ?? '';
-    const platform = process.env.EXPO_OS ?? 'android';
-
-    async function synchronizeRegistration(allowPrompt: boolean) {
-      try {
-        await ensureNotificationPreferences(signedInUserId);
-        const sdk = await loadNotificationSdk();
-        let result = await registerForPushNotifications({
-          sdk,
-          platform,
-          projectId,
-          requestIfNeeded: false,
-        });
-
-        if (
-          result.status === 'undetermined' &&
-          allowPrompt &&
-          !promptedThisSession &&
-          !disposed
-        ) {
-          promptedThisSession = true;
-          const accepted = await askForNotificationPermission();
-          if (accepted) {
-            result = await registerForPushNotifications({
-              sdk,
-              platform,
-              projectId,
-              requestIfNeeded: true,
-            });
-          }
-        }
-
-        if (!disposed && result.token) {
-          await registerDevice(
-            result.token,
-            platform === 'ios' ? 'ios' : 'android',
-            Device.modelName,
-          );
-          setCurrentExpoPushToken(result.token);
-        }
-      } catch (error) {
-        console.warn('Notification registration will retry when FinCoach returns to foreground.', error);
-      }
-    }
-
-    void synchronizeRegistration(true);
-    const appState = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') return;
-      const token = getCurrentExpoPushToken();
-      if (token) {
-        refreshDeviceRegistration(token).catch(() => void synchronizeRegistration(false));
-      } else {
-        void synchronizeRegistration(false);
-      }
+    const phone = keepPhoneRegistered({
+      askPermission: askForNotificationPermission,
+      deviceName: Device.modelName,
+      loadSdk: loadNotificationSdk,
+      platform: process.env.EXPO_OS ?? 'android',
+      projectId: Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId ?? '',
+      userId,
     });
+    void phone.check();
+    const appState = AppState.addEventListener('change', (state) => { if (state === 'active') void phone.check(); });
 
     return () => {
-      disposed = true;
+      phone.stop();
       appState.remove();
     };
   }, [userId]);

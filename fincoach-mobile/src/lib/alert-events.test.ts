@@ -126,12 +126,29 @@ describe('automatic alert events', () => {
 
   test('savings creates every newly crossed milestone and respects settings', async () => {
     const createAlert = vi.fn().mockResolvedValue({});
-    const goal = { id: 'g1', user_id: 'u1', name: 'Laptop', target_amount: 1000, current_amount: 800, deadline: null, created_at: '', updated_at: '' };
-    await emitSavingsMilestonesAfterContribution('u1', goal, 200, 800, { fetchPreferences: vi.fn().mockResolvedValue(preferences), createAlert });
+    const goal = { id: 'g1', user_id: 'u1', name: 'Laptop', target_amount: 1000, current_amount: 200, deadline: null, created_at: '', updated_at: '' };
+    const step = (current_amount: number, amount: number) => ({ before: { ...goal, current_amount }, contribution: { id: 1, goal_id: 'g1', amount, contributed_on: '2026-07-01', note: null, created_at: '' } });
+    const readGoal = vi.fn().mockResolvedValue(goal);
+    const fetchPreferences = vi.fn().mockResolvedValue(preferences);
+    await expect(emitSavingsMilestonesAfterContribution('u1', step(200, 600), readGoal, { fetchPreferences, createAlert })).resolves.toBe('done');
     expect(createAlert.mock.calls.map((call) => call[1].dedupe_key)).toEqual(['savings:g1:milestone:25', 'savings:g1:milestone:50', 'savings:g1:milestone:75']);
 
     createAlert.mockClear();
-    await emitSavingsMilestonesAfterContribution('u1', goal, 800, 1000, { fetchPreferences: vi.fn().mockResolvedValue({ ...preferences, savings_milestones_enabled: false }), createAlert });
+    await emitSavingsMilestonesAfterContribution('u1', step(800, 200), readGoal, { fetchPreferences: vi.fn().mockResolvedValue({ ...preferences, savings_milestones_enabled: false }), createAlert });
     expect(createAlert).not.toHaveBeenCalled();
+
+    // It stops at the first check that no longer holds, and says what can be tried again.
+    readGoal.mockReset().mockResolvedValueOnce(goal).mockResolvedValueOnce(null);
+    await expect(emitSavingsMilestonesAfterContribution('u1', step(200, 600), readGoal, { fetchPreferences, createAlert })).resolves.toBe('changed');
+    expect(createAlert).toHaveBeenCalledTimes(1);
+    readGoal.mockReset().mockRejectedValue(new Error('offline'));
+    await expect(emitSavingsMilestonesAfterContribution('u1', step(200, 600), readGoal, { fetchPreferences, createAlert })).resolves.toBe('unread');
+    readGoal.mockReset().mockResolvedValue(goal);
+    createAlert.mockRejectedValueOnce(new Error('offline'));
+    await expect(emitSavingsMilestonesAfterContribution('u1', step(200, 600), readGoal, { fetchPreferences, createAlert })).resolves.toBe('unsent');
+    // Without a milestone nothing is asked at all.
+    fetchPreferences.mockClear();
+    await expect(emitSavingsMilestonesAfterContribution('u1', step(200, 1), readGoal, { fetchPreferences, createAlert })).resolves.toBe('done');
+    expect(fetchPreferences).not.toHaveBeenCalled();
   });
 });

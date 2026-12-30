@@ -6,13 +6,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EditProfileScreen from '@/app/profile/edit';
 import ProfileSetupScreen from '@/app/profile/setup';
 
-const fx = vi.hoisted(() => ({ updateProfile: vi.fn(), session: { user: { id: 'student' } } }));
+const fx = vi.hoisted(() => ({
+  confirmProfile: async () => ({ ok: true }), updateProfile: vi.fn(), session: { user: { id: 'student' } }, profile: { id: 'student', full_name: 'Alex', monthly_allowance: 1200 },
+}));
 
 vi.mock('@expo/vector-icons', () => ({ MaterialIcons: 'Icon' }));
 vi.mock('expo-image', () => ({ Image: 'Image' }));
-vi.mock('expo-router', () => ({ router: { back: vi.fn(), push: vi.fn(), replace: vi.fn() } }));
+vi.mock('expo-router', async () => {
+  const { useEffect } = await import('react');
+  return { router: { back: vi.fn(), push: vi.fn(), replace: vi.fn() }, useFocusEffect: (effect: () => () => void) => useEffect(effect, [effect]) };
+});
 vi.mock('react-native', () => ({
-  ActivityIndicator: 'ActivityIndicator', Platform: { OS: 'android' }, Pressable: 'Pressable',
+  ActivityIndicator: 'ActivityIndicator', BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Platform: { OS: 'android' }, Pressable: 'Pressable',
   ScrollView: 'ScrollView', StatusBar: { currentHeight: 24 }, View: 'View',
 }));
 vi.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
@@ -20,12 +25,14 @@ vi.mock('@/components/categories/category-icon', () => ({ CategoryIcon: 'Categor
 vi.mock('@/components/ui/app-text', () => ({ AppText: 'Text', AppTextInput: 'TextInput' }));
 vi.mock('@/components/ui/app-dialog', () => ({ appDialog: { open: vi.fn() } }));
 vi.mock('@/components/ui/chip-group', () => ({ ChipGroup: 'ChipGroup' }));
+vi.mock('@/lib/auth-session', () => ({ within: (work: Promise<unknown>) => work }));
+vi.mock('@/lib/export-files', () => ({ currentSignIn: () => 1 }));
 vi.mock('@/lib/profile', () => ({ uploadAvatar: vi.fn() }));
 vi.mock('@/lib/finance', () => ({
   fetchCategories: async () => [], fetchTrackedCategoryIds: async () => [], setTrackedCategories: async () => {},
 }));
 vi.mock('@/lib/auth-context', () => ({
-  useAuth: () => ({ profile: { full_name: 'Alex', monthly_allowance: 1200 }, session: fx.session, updateProfile: fx.updateProfile }),
+  useAuth: () => fx,
 }));
 
 let page: ReactTestRenderer;
@@ -39,7 +46,7 @@ const type = (value: string) => act(async () => {
   page.root.findAllByType('TextInput' as never).find((item) => item.props.keyboardType === 'decimal-pad')!.props.onChangeText(value);
 });
 const open = (Page: ComponentType) => act(async () => { page = create(<Page />); });
-const refused = 'Enter a valid amount greater than RM 0.';
+const refused = 'Enter an amount up to RM 9,999,999,999.99 with at most 2 decimals, or leave it empty.';
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

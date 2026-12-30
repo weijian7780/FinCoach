@@ -23,6 +23,11 @@ function roundMoney(value: number) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
+/** True for a month key such as "2026-04-01". Links can carry anything. */
+export function isBudgetMonth(value: unknown): value is string {
+  return typeof value === 'string' && readMonth(value) !== null;
+}
+
 function readMonth(value: string) {
   const match = MONTH_KEY.exec(value);
   if (!match) return null;
@@ -53,10 +58,14 @@ export function formatBudgetMonth(value: string) {
   }).format(new Date(parsed.year, parsed.monthIndex, 1, 12));
 }
 
+// Whole numbers with or without thousands commas, then optional decimals.
+const TYPED_LIMIT = /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/;
+
+/** Reads a limit as people write it, so "1,500" is 1500. "12,50" is unclear and is refused. */
 export function parseBudgetMoney(value: string): number | null {
-  const normalized = value.trim();
-  if (!/^\d+(?:\.\d+)?$/.test(normalized)) return null;
-  const parsed = Number(normalized);
+  const typed = value.trim();
+  if (!TYPED_LIMIT.test(typed)) return null;
+  const parsed = Number(typed.replace(/,/g, ''));
   if (!Number.isFinite(parsed)) return null;
   return roundMoney(parsed);
 }
@@ -87,15 +96,24 @@ export function getLimitMetrics(usedAmount: number, limitAmount: number) {
 }
 
 export function getLimitStatus(usedAmount: number, limitAmount: number): LimitStatus {
-  const used = roundMoney(Math.max(0, usedAmount));
-  const limit = roundMoney(Math.max(0, limitAmount));
+  // Whole sen, so exactly 80% is never missed: 80.16 / 100.20 comes out just under 0.8.
+  const used = Math.round(Math.max(0, usedAmount) * 100);
+  const limit = Math.round(Math.max(0, limitAmount) * 100);
 
   if (limit > 0 && used > limit) return { label: 'Exceeded', tone: 'danger' };
   if (limit > 0 && used === limit) return { label: 'Limit Reached', tone: 'danger' };
-  if (limit > 0 && used / limit >= 0.8) {
+  if (limit > 0 && used * 100 >= limit * 80) {
     return { label: 'Approaching Limit', tone: 'warning' };
   }
   return { label: 'Within Limit', tone: 'success' };
+}
+
+/** What is still available, or how far over the limit the spending is. */
+export function describeAmountLeft(usedAmount: number, limitAmount: number, word: 'left' | 'remaining') {
+  const { exceededAmount, remainingAmount } = getLimitMetrics(usedAmount, limitAmount);
+  return exceededAmount > 0
+    ? `${formatBudgetMoney(exceededAmount)} over limit`
+    : `${formatBudgetMoney(remainingAmount)} ${word}`;
 }
 
 const BUDGET_LEFT_GREEN = [46, 158, 91] as const;
@@ -156,6 +174,91 @@ export function validateCategoryAllocation(
     return `Only ${formatBudgetMoney(available)} remains available for this category.`;
   }
   return null;
+}
+
+export type BudgetDraft = {
+  overall: string;
+  categoryIds: number[];
+  amounts: Record<number, string>;
+};
+
+export type SavedBudget = {
+  overall: number | null;
+  limits: ReadonlyMap<number, number>;
+};
+
+/** Every problem in the budget form, by field: `overall` or `category-<id>`. */
+export function findBudgetErrors(draft: BudgetDraft): Record<string, string> {
+  const errors: Record<string, string> = {};
+  const amountOf = (id: number) => parseBudgetMoney(draft.amounts[id] ?? '') ?? 0;
+  const allocated = roundMoney(draft.categoryIds.reduce((sum, id) => sum + amountOf(id), 0));
+  const overallError = validateMonthlyBudget(draft.overall, allocated);
+  if (overallError) errors.overall = overallError;
+
+  for (const id of draft.categoryIds) {
+    const error = validateCategoryAllocation(draft.amounts[id] ?? '', {
+      overallLimit: parseBudgetMoney(draft.overall) ?? 0,
+      otherAllocated: allocated - amountOf(id),
+    });
+    if (error) errors[`category-${id}`] = error;
+  }
+  return errors;
+}
+
+export function sameSavedBudget(left: SavedBudget, right: SavedBudget) {
+  return left.overall === right.overall
+    && left.limits.size === right.limits.size
+    && [...left.limits].every(([id, amount]) => right.limits.get(id) === amount);
+}
+
+/**
+ * Saving replaces the whole month, so the user has to see whatever else changed since the form was
+ * opened. A field they left alone takes the new value. A field changed on both sides keeps their
+ * amount, with a note about the other one. An emptied amount is not a removal, so its row stays.
+ * Null means there is nothing they have not seen.
+ */
+export function reviewBudgetChanges(
+  opened: SavedBudget,
+  latest: SavedBudget,
+  draft: BudgetDraft,
+): { draft: BudgetDraft; notes: Record<string, string> } | null {
+  if (opened.overall !== null && latest.overall === null) {
+    return { draft, notes: { overall: 'This budget is no longer saved. Save again to create it.' } };
+  }
+  const notes: Record<string, string> = {};
+  const savedAs = (amount: number) => `Changed to ${formatBudgetMoney(amount)} somewhere else. Save again to use your amount.`;
+  let changed = false;
+
+  let overall = draft.overall;
+  const typedOverall = parseBudgetMoney(draft.overall);
+  if (latest.overall !== null && latest.overall !== opened.overall && latest.overall !== typedOverall) {
+    changed = true;
+    if (typedOverall === null || typedOverall === opened.overall) overall = String(latest.overall);
+    else notes.overall = savedAs(latest.overall);
+  }
+
+  const amounts = { ...draft.amounts };
+  const categoryIds: number[] = [];
+  for (const id of new Set([...draft.categoryIds, ...opened.limits.keys(), ...latest.limits.keys()])) {
+    const before = opened.limits.get(id) ?? null;
+    const now = latest.limits.get(id) ?? null;
+    const inForm = draft.categoryIds.includes(id);
+    const mine = inForm ? parseBudgetMoney(draft.amounts[id] ?? '') : null;
+    if (now === before || now === mine) {
+      if (inForm) categoryIds.push(id);
+      continue;
+    }
+    changed = true;
+    if (mine === null || mine === before) {
+      // Left alone, emptied or removed here. A limit that was removed elsewhere goes; a changed one is shown.
+      if (now === null) continue;
+      amounts[id] = String(now);
+    } else {
+      notes[`category-${id}`] = now === null ? 'Removed somewhere else. Save again to keep it.' : savedAs(now);
+    }
+    categoryIds.push(id);
+  }
+  return changed ? { draft: { overall, categoryIds, amounts }, notes } : null;
 }
 
 export function validateCustomCategory(

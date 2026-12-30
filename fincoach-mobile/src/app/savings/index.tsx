@@ -1,41 +1,66 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GoalCard } from '@/components/savings/goal-card';
+import { UnconfirmedCard } from '@/components/savings/unconfirmed-card';
+import { useMalaysiaToday } from '@/components/savings/use-malaysia-today';
+import { useResume } from '@/components/savings/use-resume';
 import { AppText as Text } from '@/components/ui/app-text';
 import { authColors, authFont } from '@/constants/auth-theme';
 import { useAuth } from '@/lib/auth-context';
 import { fetchSavingsGoals } from '@/lib/savings';
+import { openAttempts, settleAttempts, type GoalAttempt } from '@/lib/savings-attempts';
+import { onSavingsChange } from '@/lib/savings-changes';
+import { formatGoalDate, formatMoney } from '@/lib/savings-domain';
 import type { SavingsGoal } from '@/lib/types';
 
 export default function SavingsGoalListScreen() {
   const insets = useSafeAreaInsets();
   const { session } = useAuth();
   const userId = session?.user.id;
-  const [goals, setGoals] = useState<SavingsGoal[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { today } = useMalaysiaToday();
+  // The account these goals belong to is part of the answer, so another one never sees them.
+  const [loaded, setLoaded] = useState<{ userId: string; goals: SavingsGoal[]; attempt?: GoalAttempt; error: string | null } | null>(null);
+  const latestRead = useRef(0);
+  const shown = loaded?.userId === userId ? loaded : null;
+  const loading = !shown;
+  const goals = shown?.goals ?? [];
+  /** A new goal that is not confirmed and not in the list. */
+  const attempt = shown?.attempt;
+  const error = shown?.error;
 
   const load = useCallback(async () => {
-    if (!userId) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
+    if (!userId) return;
+    const read = ++latestRead.current;
+    setLoaded(null);
+    const isLatest = () => read === latestRead.current;
+    // When the phone cannot tell, the form asks again before anything is added.
+    const unconfirmed = () => openAttempts(userId).then(({ open }) => open.filter((other) => other.kind === 'create'), () => []);
     try {
-      setGoals(await fetchSavingsGoals(userId));
+      const known = await unconfirmed();
+      const goals = await fetchSavingsGoals(userId);
+      if (!isLatest()) return;
+      const isListed = ({ goalId }: GoalAttempt) => goals.some(({ id }) => id === goalId);
+      await settleAttempts(userId, known.filter(isListed).map(({ id }) => id));
+      const attempt = (await unconfirmed()).findLast((open) => !isListed(open));
+      if (isLatest()) setLoaded({ userId, goals, attempt, error: null });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Could not load your savings goals.');
-    } finally {
-      setLoading(false);
+      if (isLatest()) setLoaded({ userId, goals: [], error: caught instanceof Error ? caught.message : 'Could not load your savings goals.' });
     }
   }, [userId]);
 
-  useFocusEffect(useCallback(() => { void load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    void load();
+    const stop = userId ? onSavingsChange(userId, () => void load()) : undefined;
+    return () => {
+      latestRead.current += 1;
+      stop?.();
+    };
+  }, [load, userId]));
+  useResume(useCallback(() => { if (attempt) void load(); }, [attempt, load]));
 
   return (
     <View style={{ flex: 1, backgroundColor: authColors.surface }}>
@@ -54,6 +79,14 @@ export default function SavingsGoalListScreen() {
       ) : (
         <ScrollView contentContainerStyle={{ paddingHorizontal: 18, paddingTop: 4, paddingBottom: insets.bottom + 104, gap: 16 }} showsVerticalScrollIndicator={false}>
           <Text style={{ fontSize: 15, lineHeight: 21, fontFamily: authFont.regular, color: authColors.onSurfaceVariant }}>Track your progress to financial freedom.</Text>
+          {attempt ? (
+            <UnconfirmedCard
+              actions={[{ label: 'Check goal', onPress: () => void load() }, { label: 'Decide', onPress: () => router.push('/savings/manage') }]}
+              body="It is not in your goals now, but it may still arrive."
+              entry={`${attempt.name} · ${formatMoney(attempt.target_amount)} · ${formatGoalDate(attempt.deadline)}`}
+              title="We couldn’t confirm this goal"
+            />
+          ) : null}
           {error ? (
             <View style={messageCardStyle}>
               <MaterialIcons name="cloud-off" size={34} color={authColors.error} />
@@ -68,7 +101,7 @@ export default function SavingsGoalListScreen() {
               <Text style={{ textAlign: 'center', fontSize: 14, lineHeight: 20, fontFamily: authFont.regular, color: authColors.onSurfaceVariant }}>Choose a purpose, target amount and deadline. Record each contribution as you save.</Text>
               <Pressable accessibilityRole="button" onPress={() => router.push('/savings/manage')} style={primaryButtonStyle}><MaterialIcons name="add" size={19} color={authColors.onPrimary} /><Text style={{ fontSize: 14, fontFamily: authFont.semibold, color: authColors.onPrimary }}>Create goal</Text></Pressable>
             </View>
-          ) : goals.map((goal) => <GoalCard goal={goal} key={goal.id} onPress={() => router.push({ pathname: '/savings/[goalId]', params: { goalId: String(goal.id) } })} />)}
+          ) : goals.map((goal) => <GoalCard goal={goal} key={goal.id} today={today} onPress={() => router.push({ pathname: '/savings/[goalId]', params: { goalId: String(goal.id) } })} />)}
         </ScrollView>
       )}
 

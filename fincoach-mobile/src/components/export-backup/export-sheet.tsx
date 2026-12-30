@@ -29,8 +29,13 @@ export function ExportSheet({
   const [selection, setSelection] = useState(initialSelection);
   const [error, setError] = useState<string | null>(null);
 
+  /** The options describe the file being generated, so they stay as they are until it has ended. */
+  function change(update: (current: ExportSelection) => ExportSelection) {
+    if (!generating) setSelection(update);
+  }
+
   function toggleContent(content: ExportContentType) {
-    setSelection((current) => ({
+    change((current) => ({
       ...current,
       contents: current.contents.includes(content)
         ? current.contents.filter((item) => item !== content)
@@ -39,6 +44,7 @@ export function ExportSheet({
   }
 
   function submit() {
+    if (generating) return;
     const message = validateExportSelection(selection);
     setError(message);
     if (!message) onGenerate(selection);
@@ -66,7 +72,7 @@ export function ExportSheet({
               {(['csv', 'pdf'] as const).map((format) => (
                 <Pressable
                   key={format}
-                  onPress={() => setSelection((current) => ({ ...current, format }))}
+                  onPress={() => change((current) => ({ ...current, format }))}
                   style={[styles.segmentButton, selection.format === format && styles.segmentActive]}>
                   <Text style={[styles.segmentText, selection.format === format && styles.segmentTextActive]}>
                     {format === 'csv' ? 'CSV spreadsheet' : 'PDF document'}
@@ -81,8 +87,9 @@ export function ExportSheet({
                 <Text style={styles.fieldLabel}>From</Text>
                 <TextInput
                   autoCapitalize="none"
+                  editable={!generating}
                   keyboardType="numbers-and-punctuation"
-                  onChangeText={(startDate) => setSelection((current) => ({ ...current, startDate }))}
+                  onChangeText={(startDate) => change((current) => ({ ...current, startDate }))}
                   placeholder="YYYY-MM-DD"
                   style={styles.input}
                   value={selection.startDate}
@@ -92,8 +99,9 @@ export function ExportSheet({
                 <Text style={styles.fieldLabel}>To</Text>
                 <TextInput
                   autoCapitalize="none"
+                  editable={!generating}
                   keyboardType="numbers-and-punctuation"
-                  onChangeText={(endDate) => setSelection((current) => ({ ...current, endDate }))}
+                  onChangeText={(endDate) => change((current) => ({ ...current, endDate }))}
                   placeholder="YYYY-MM-DD"
                   style={styles.input}
                   value={selection.endDate}

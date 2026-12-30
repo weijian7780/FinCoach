@@ -118,6 +118,14 @@ describe('Coach contextual insights', () => {
     ]);
   });
 
+  it('never says that a goal with money left is 100% saved', () => {
+    const [card] = buildCoachInsightCards({
+      monthlyBudget: null, transactions: [], savingsGoals: [{ ...savingsGoal(), current_amount: 99.5, target_amount: 100 }],
+    });
+    expect(card.title).toContain('RM0.50');
+    expect(card.detail).toContain('<100% saved');
+  });
+
   it('does not derive spending insights when transaction consent is absent', () => {
     const cards = buildCoachInsightCards({
       monthlyBudget: monthlyBudget(500),

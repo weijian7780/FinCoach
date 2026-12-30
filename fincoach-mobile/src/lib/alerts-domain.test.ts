@@ -21,8 +21,12 @@ import {
   getCrossedSavingsMilestones,
   groupAlertsByDate,
   groupUpcomingReminders,
+  isAlreadySent,
   normalizeReminderTime,
+  reminderDueAt,
+  reminderDueParts,
   routeForAlert,
+  timingProblem,
   validateBillReminderInput,
 } from './alerts-domain';
 
@@ -174,6 +178,13 @@ describe('savings milestone crossings', () => {
     expect(getCrossedSavingsMilestones(750, 1000, 1000)).toEqual([100]);
     expect(getCrossedSavingsMilestones(1000, 1000, 1000)).toEqual([]);
     expect(getCrossedSavingsMilestones(800, 700, 1000)).toEqual([]);
+  });
+
+  it('counts a milestone only when it is really reached, to the sen', () => {
+    expect(getCrossedSavingsMilestones(0, 25, 100.01)).toEqual([]);
+    expect(getCrossedSavingsMilestones(25, 25.01, 100.01)).toEqual([25]);
+    expect(getCrossedSavingsMilestones(0, 99.99, 100)).toEqual([25, 50, 75]);
+    expect(getCrossedSavingsMilestones(0.1, 0.3, 0.3)).toEqual([50, 75, 100]);
   });
 
   it('rejects a non-positive target', () => {
@@ -338,6 +349,49 @@ describe('reminder list presentation', () => {
     expect(groups.nextUp.map((item) => item.id)).toEqual(['tomorrow']);
     expect(groups.thisWeek.map((item) => item.id)).toEqual(['this-week']);
     expect(groups.later.map((item) => item.id)).toEqual(['later']);
+  });
+
+  it('keeps switched-off reminders apart, and tells sent ones from paused ones', () => {
+    const groups = groupUpcomingReminders([
+      reminder({ id: 'paused', enabled: false }),
+      reminder({ id: 'sent', enabled: false, last_triggered_at: '2026-07-16T13:00:00+00:00' }),
+      reminder({ id: 'paused-monthly', enabled: false, recurrence: 'monthly', last_triggered_at: '2026-06-16T13:00:00+00:00' }),
+      // Still switched on although its moment has passed: the scheduled job has yet to send it.
+      reminder({ id: 'waiting', due_at: '2026-07-14T13:00:00.000Z' }),
+    ], now, 'Asia/Kuala_Lumpur');
+    expect(groups.nextUp.map((item) => item.id)).toEqual(['waiting']);
+    expect(groups.paused.map((item) => item.id)).toEqual(['paused', 'paused-monthly']);
+    expect(groups.finished.map((item) => item.id)).toEqual(['sent']);
+  });
+
+  it('labels the day and the year in the same timezone as the time', () => {
+    // 1 Jan 2027, 7 AM in Malaysia is still 31 Dec 2026 in UTC.
+    expect(formatReminderDue('2026-12-31T23:00:00.000Z', now, 'Asia/Kuala_Lumpur')).toBe('1 Jan 2027 · 7:00 AM');
+  });
+
+  it('knows whether a reminder can still come on time', () => {
+    const at = Date.parse('2026-07-15T13:00:00.000Z');
+    expect(timingProblem({ due_at: '2026-07-18T13:00:01+00:00', lead_days: 3 }, at)).toBeNull();
+    // The server sends at the exact moment too, so that moment is too late to plan.
+    expect(timingProblem({ due_at: '2026-07-18T13:00:00+00:00', lead_days: 3 }, at)).toBe('notice passed');
+    expect(timingProblem({ due_at: '2026-07-18T13:00:00+00:00', lead_days: 0 }, at)).toBeNull();
+    expect(timingProblem({ due_at: '2026-07-15T13:00:00+00:00', lead_days: 0 }, at)).toBe('due passed');
+    expect(timingProblem({ due_at: 'unreadable', lead_days: 0 }, at)).toBe('due passed');
+  });
+
+  it('knows which one-time reminders were sent as they are now', () => {
+    const sent = { due_at: '2026-07-18T13:00:00.000Z', lead_days: 3, last_triggered_at: '2026-07-15T13:00:00+00:00' };
+    expect(isAlreadySent(reminder(sent))).toBe(true);
+    expect(isAlreadySent(reminder({ ...sent, due_at: '2026-07-19T13:00:00.000Z' }))).toBe(false);
+    expect(isAlreadySent(reminder({ ...sent, recurrence: 'weekly' }))).toBe(false);
+    expect(isAlreadySent(reminder({ ...sent, last_triggered_at: null }))).toBe(false);
+  });
+
+  it('reads and writes the form date in Malaysia time', () => {
+    expect(reminderDueParts('2026-12-31T23:30:00+00:00')).toEqual({ date: '2027-01-01', time: '07:30' });
+    expect(reminderDueAt('2027-01-01', '07:30')).toBe('2026-12-31T23:30:00.000Z');
+    expect(reminderDueAt('', '07:30')).toBe('');
+    expect(reminderDueParts('not a date')).toEqual({ date: '', time: '09:00' });
   });
 });
 

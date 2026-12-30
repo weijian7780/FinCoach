@@ -1,6 +1,7 @@
 import { Link } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Image, Pressable, ScrollView, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-text';
 import { AuthBackdrop } from '@/components/ui/auth-backdrop';
@@ -9,6 +10,7 @@ import { useAuth } from '@/lib/auth-context';
 
 export default function ForgotPasswordScreen() {
   const { resetPasswordForEmail } = useAuth();
+  const insets = useSafeAreaInsets();
   const [email, setEmail] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -18,8 +20,16 @@ export default function ForgotPasswordScreen() {
     setError(null);
     setMessage(null);
     setSubmitting(true);
-    const result = await resetPasswordForEmail(email.trim());
-    setSubmitting(false);
+    let result: Awaited<ReturnType<typeof resetPasswordForEmail>>;
+    try {
+      result = await resetPasswordForEmail(email.trim());
+    } catch (caught) {
+      console.warn('Password reset request failed.', caught);
+      setError('FinCoach could not send the reset email from this phone. Make sure it has free storage space, then try again.');
+      return;
+    } finally {
+      setSubmitting(false);
+    }
 
     if (!result.ok) {
       setError(result.message);
@@ -39,7 +49,8 @@ export default function ForgotPasswordScreen() {
           flexGrow: 1,
           justifyContent: 'center',
           paddingHorizontal: authSpacing.container,
-          paddingVertical: authSpacing.lg,
+          paddingTop: insets.top + authSpacing.lg,
+          paddingBottom: insets.bottom + authSpacing.lg,
         }}>
         {/* Logo */}
         <View style={{ alignItems: 'center', marginBottom: authSpacing.lg }}>

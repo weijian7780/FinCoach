@@ -1,7 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
-import { router, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -12,7 +12,7 @@ import { authColors, authFont } from '@/constants/auth-theme';
 import { useAuth } from '@/lib/auth-context';
 import { showTab } from '@/lib/show-tab';
 import { formatTransactionAmount } from '@/lib/transaction-domain';
-import { createReceiptSignedUrl, deleteReceiptImage, deleteTransaction, fetchTransaction } from '@/lib/transactions';
+import { createReceiptSignedUrl, deleteTransactionWithReceipt, fetchTransaction } from '@/lib/transactions';
 import type { TransactionWithCategory } from '@/lib/types';
 
 export default function TransactionDetailScreen() {
@@ -24,19 +24,45 @@ export default function TransactionDetailScreen() {
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<string | null>(null);
-  useEffect(() => {
-    if (!session?.user.id || !transactionId) return;
-    fetchTransaction(transactionId, session.user.id).then(async (item) => {
-      setTransaction(item);
-      if (item?.receipt_image_path) setReceiptUrl(await createReceiptSignedUrl(item.receipt_image_path));
-    }).catch(() => setMessage('Could not load this transaction.')).finally(() => setLoading(false));
-  }, [session?.user.id, transactionId]);
+  const userId = session?.user.id;
+
+  const latestShow = useRef(0);
+  const shownPath = useRef<string | null>(null);
+
+  const show = useCallback(async (item: TransactionWithCategory | null) => {
+    const request = ++latestShow.current;
+    const path = item?.receipt_image_path ?? null;
+    setTransaction(item);
+    // Never leave another receipt's photo under this transaction, not even while its own one loads.
+    if (path !== shownPath.current) { shownPath.current = path; setReceiptUrl(null); }
+    if (!path) return;
+    const url = await createReceiptSignedUrl(path);
+    if (request === latestShow.current) setReceiptUrl(url);
+  }, []);
+  // Again on every return to this page, because it may have been edited or scanned meanwhile.
+  useFocusEffect(useCallback(() => {
+    if (!userId || !transactionId) return;
+    let active = true;
+    fetchTransaction(transactionId, userId).then(async (item) => {
+      if (!active) return;
+      await show(item);
+      if (active) setMessage(null);
+    })
+      .catch(() => { if (active) setMessage('Could not load this transaction.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [show, transactionId, userId]));
 
   function confirmDelete() {
-    if (!transaction || !session?.user.id) return;
+    if (!transaction || !userId) return;
     appDialog.open('Delete transaction?', 'This cannot be undone.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => {
-      try { await deleteTransaction(transaction.id, session.user.id); if (transaction.receipt_image_path) await deleteReceiptImage(transaction.receipt_image_path); showTab(navigation, 'transactions'); }
-      catch { setMessage('Could not delete this transaction.'); }
+      // Fails only when the transaction itself could not be deleted, never for a leftover photo.
+      try {
+        const newer = await deleteTransactionWithReceipt(transaction, userId);
+        // It changed since this page was opened: show that version, so the user decides about it.
+        if (newer) { setMessage('Could not delete this transaction.'); await show(newer).catch(() => {}); return; }
+      } catch { setMessage('Could not delete this transaction.'); return; }
+      showTab(navigation, 'transactions');
     } }]);
   }
 

@@ -19,6 +19,7 @@ export type NotificationSdk = {
     handleNotification: () => Promise<Record<string, boolean>>;
   }) => void;
   getLastNotificationResponse?: () => unknown;
+  clearLastNotificationResponse?: () => void;
 };
 
 export const FINCOACH_NOTIFICATION_CHANNELS = [
@@ -107,21 +108,6 @@ export function subscribeToNotificationEvents(
     received.remove();
     response.remove();
   };
-}
-
-export function routeFromNotificationResponse(response: unknown): string {
-  const candidate = (
-    response as {
-      notification?: { request?: { content?: { data?: { url?: unknown } } } };
-    } | null
-  )?.notification?.request?.content?.data?.url;
-
-  if (typeof candidate !== 'string' || !candidate.startsWith('/') || candidate.startsWith('//')) {
-    return '/alerts';
-  }
-
-  const allowedPrefixes = ['/alerts', '/budget', '/savings/', '/transactions/manage'];
-  return allowedPrefixes.some((prefix) => candidate.startsWith(prefix)) ? candidate : '/alerts';
 }
 
 export async function openNotificationSettings(

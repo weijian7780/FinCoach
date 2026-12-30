@@ -2,6 +2,7 @@ import { createIdempotentAlert, ensureNotificationPreferences } from './alerts';
 import { DEFAULT_BUDGET_WARNING_PERCENT, buildBudgetDedupeKey, buildSavingsDedupeKey, getCrossedBudgetThreshold, getCrossedSavingsMilestones, getReachedBudgetThreshold } from './alerts-domain';
 import { fetchBudgetMonth } from './budget';
 import { loadBudgetWarningPercent } from './budget-warning-setting';
+import type { SavingsStep } from './savings-domain';
 import { fetchTransactions } from './transactions';
 import type { AlertRecord, AlertWriteInput, BudgetMonthData, NotificationPreferences, SavingsGoal, TransactionWithCategory } from './types';
 
@@ -170,19 +171,29 @@ export async function emitBudgetAlertsAfterBudgetChange(
   return created;
 }
 
+/** Sends the milestones that one saved contribution has crossed. The goal is read again after every
+ * wait, right before each alert, so an answer that took long can never announce what is no longer
+ * true. Never throws and never writes money. 'changed': the goal has changed since, so nothing more is
+ * announced. 'unread': the goal could not be read, 'unsent': an alert could not be saved; the same
+ * contribution can then be tried again. */
 export async function emitSavingsMilestonesAfterContribution(
   userId: string,
-  goal: SavingsGoal,
-  previousAmount: number,
-  currentAmount: number,
+  step: SavingsStep,
+  /** The goal as it is right now, or null when this contribution no longer explains its total. */
+  readGoal: (userId: string, step: SavingsStep) => Promise<SavingsGoal | null>,
   dependencies: SavingsEventDependencies = defaultDependencies,
-): Promise<number> {
-  const preferences = await dependencies.fetchPreferences(userId);
-  if (!preferences.savings_enabled || !preferences.savings_milestones_enabled) return 0;
-  const milestones = getCrossedSavingsMilestones(previousAmount, currentAmount, goal.target_amount);
+): Promise<'done' | 'changed' | 'unread' | 'unsent'> {
+  const { before, contribution } = step;
+  const milestones = getCrossedSavingsMilestones(before.current_amount, before.current_amount + contribution.amount, before.target_amount);
+  if (!milestones.length) return 'done';
+  const preferences = await dependencies.fetchPreferences(userId).catch(() => null);
+  if (!preferences) return 'unsent';
+  if (!preferences.savings_enabled || !preferences.savings_milestones_enabled) return 'done';
   for (const milestone of milestones) {
+    const goal = await readGoal(userId, step).catch(() => undefined);
+    if (!goal) return goal === null ? 'changed' : 'unread';
     const complete = milestone === 100;
-    await dependencies.createAlert(userId, {
+    const isSent = await dependencies.createAlert(userId, {
       type: 'savings_milestone',
       kind: 'insight',
       title: complete ? 'Savings goal completed' : `${milestone}% savings milestone reached`,
@@ -194,7 +205,8 @@ export async function emitSavingsMilestonesAfterContribution(
       source_data: { milestone },
       dedupe_key: buildSavingsDedupeKey(goal.id, 'milestone', milestone),
       scheduled_for: null,
-    });
+    }).then(() => true, () => false);
+    if (!isSent) return 'unsent';
   }
-  return milestones.length;
+  return 'done';
 }

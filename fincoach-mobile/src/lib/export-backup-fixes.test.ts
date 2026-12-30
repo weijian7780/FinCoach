@@ -89,7 +89,7 @@ describe('attachment cleanup', () => {
     const { client } = storage([['receipts/owner/a.png', new Blob([png], { type: 'image/png' })]], { removeThrows: true });
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     await expect(captureBackupAttachments('owner', 'backup', source(['owner/a.png', 'owner/missing.png']), client, hash))
-      .rejects.toThrow('Required attachment is unavailable: receipts/owner/missing.png');
+      .rejects.toThrow('FinCoach could not read the receipt photo of');
   });
   test('stops instead of looping forever when removed copies keep coming back', async () => {
     const client = { storage: { from: () => ({
@@ -128,16 +128,18 @@ describe('export and cleanup queries', () => {
     expect(result.transactions).toEqual([]);
   });
   test('one stale backup that fails to delete does not stop the others', async () => {
-    const records = [{ id: 'bad', user_id: 'owner', storage_path: null }, { id: 'good', user_id: 'owner', storage_path: null }];
-    const rpc = vi.fn(async (_name: string, args: { backup_record_id: string }) =>
-      ({ data: null, error: args.backup_record_id === 'bad' ? { message: 'locked', code: '55P03' } : null }));
+    const old = { user_id: 'owner', status: 'failed', created_at: '2026-10-20T00:00:00Z', storage_path: null };
+    const records = [{ ...old, id: 'bad' }, { ...old, id: 'good' }];
+    const locked = { message: 'locked', code: '55P03' };
+    // The list first, then one conditional mark per record, then the removal of the marked one.
+    const replies = [{ data: records, error: null }, { data: null, error: locked }, { data: [records[1]], error: null }, { data: null, error: null }];
     const client = {
-      from: (table: string) => query(table === 'backups' ? { data: records, error: null } : { data: null, error: null }),
-      rpc,
+      from: (table: string) => query(table === 'backups' ? replies.shift() : { data: null, error: null }),
+      rpc: () => { throw new Error('Cleanup must never use the unconditional delete.'); },
       storage: { from: () => ({ list: async () => ({ data: [], error: null }), remove: async () => ({ data: [], error: null }) }) },
     } as unknown as ExportBackupDataClient;
     await expect(reconcileStaleRecords('owner', '2026-10-21T00:00:00Z', client)).rejects.toMatchObject({ message: 'locked' });
-    expect(rpc.mock.calls.map(call => call[1].backup_record_id)).toEqual(['bad', 'good']);
+    expect(replies).toEqual([]);
   });
 });
 
@@ -172,7 +174,7 @@ describe('export domain', () => {
 });
 
 describe('held export file ownership', () => {
-  const file = { uri: 'file:///cache/a.csv', size: 1, mimeType: 'text/csv' as const, fileName: 'a.csv', format: 'csv' as const, ownerId: 'owner-a' };
+  const file = { uri: 'file:///cache/a.csv', size: 1, mimeType: 'text/csv' as const, fileName: 'a.csv', format: 'csv' as const, ownerId: 'owner-a', exportId: 'export-a' };
   const platform = (exists = true): ExportFilePlatform => ({
     writeText: vi.fn(), readBytes: vi.fn(), printHtml: vi.fn(), moveToExports: vi.fn(),
     isSharingAvailable: vi.fn().mockResolvedValue(true), share: vi.fn(), remove: vi.fn(), exists: () => exists,

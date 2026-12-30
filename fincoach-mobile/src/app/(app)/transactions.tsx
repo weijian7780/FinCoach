@@ -1,6 +1,6 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -8,6 +8,8 @@ import { TransactionRow } from '@/components/transactions/transaction-row';
 import { AppText as Text } from '@/components/ui/app-text';
 import { authColors, authFont } from '@/constants/auth-theme';
 import { useAuth } from '@/lib/auth-context';
+import { cleanUpReceiptImages } from '@/lib/receipt-image-cleanup';
+import { malaysiaToday } from '@/lib/transaction-date';
 import { filterTransactions, groupTransactionsByDate } from '@/lib/transaction-domain';
 import { fetchTransactions } from '@/lib/transactions';
 import type { TransactionWithCategory } from '@/lib/types';
@@ -22,16 +24,29 @@ export default function TransactionsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const latestLoad = useRef(0);
+
   const load = useCallback(async () => {
     if (!userId) return;
-    try { setError(null); setTransactions(await fetchTransactions(userId)); }
-    catch { setError('Could not load transactions. Check the migration and connection.'); }
-    finally { setLoading(false); setRefreshing(false); }
+    // Only the newest request may fill the list; a slow older one is ignored.
+    const request = ++latestLoad.current;
+    try {
+      setError(null);
+      const rows = await fetchTransactions(userId);
+      if (request === latestLoad.current) setTransactions(rows);
+      void cleanUpReceiptImages(userId);
+    } catch {
+      if (request === latestLoad.current) setError('Could not load transactions. Check the migration and connection.');
+    } finally {
+      if (request === latestLoad.current) { setLoading(false); setRefreshing(false); }
+    }
   }, [userId]);
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
   const categories = useMemo(() => Array.from(new Map(transactions.map((item) => [item.category.id, item.category])).values()), [transactions]);
-  const groups = groupTransactionsByDate(filterTransactions(transactions, categoryId));
+  // A category whose last transaction is gone has no chip any more, so show All.
+  const activeCategoryId = categories.some((category) => category.id === categoryId) ? categoryId : null;
+  const groups = groupTransactionsByDate(filterTransactions(transactions, activeCategoryId));
 
   return (
     <View style={{ flex: 1, backgroundColor: authColors.surface }}>
@@ -41,8 +56,8 @@ export default function TransactionsScreen() {
           <Pressable accessibilityLabel="Add transaction" onPress={() => router.push('/transactions/manage' as never)} style={addButton}><MaterialIcons name="add" size={27} color={authColors.onPrimary} /></Pressable>
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={chips}>
-          <FilterChip active={categoryId == null} label="All" onPress={() => setCategoryId(null)} />
-          {categories.map((category) => <FilterChip key={category.id} active={category.id === categoryId} label={category.name} onPress={() => setCategoryId(category.id)} />)}
+          <FilterChip active={activeCategoryId == null} label="All" onPress={() => setCategoryId(null)} />
+          {categories.map((category) => <FilterChip key={category.id} active={category.id === activeCategoryId} label={category.name} onPress={() => setCategoryId(category.id)} />)}
         </ScrollView>
       </View>
       {loading ? <View style={center}><ActivityIndicator color={authColors.primary} /></View> : (
@@ -64,8 +79,7 @@ function FilterChip({ active, label, onPress }: { active: boolean; label: string
 }
 
 function formatDate(value: string) {
-  const today = new Date().toISOString().slice(0, 10);
-  if (value === today) return 'TODAY';
+  if (value === malaysiaToday()) return 'TODAY';
   return new Date(`${value}T00:00:00`).toLocaleDateString('en-MY', { day: 'numeric', month: 'long', year: 'numeric' }).toUpperCase();
 }
 

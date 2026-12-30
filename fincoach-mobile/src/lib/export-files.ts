@@ -8,14 +8,28 @@ export type GeneratedExportFile = {
   mimeType: 'text/csv' | 'application/pdf';
 };
 
-export type CurrentGeneratedExport = GeneratedExportFile & {
+/** One export of one account. Its file has a folder of its own, so two exports of the same period
+ * can never write to, share or delete each other's file. */
+export type ExportJob = {
+  /** The account that generated the file; no other account may see or share it. */
+  ownerId: string;
+  exportId: string;
+};
+
+export type CurrentGeneratedExport = GeneratedExportFile & ExportJob & {
   fileName: string;
   format: 'csv' | 'pdf';
-  /** The account that generated the file; no other account may see or share it. */
-  ownerId?: string;
 };
 
 let currentExport: CurrentGeneratedExport | null = null;
+
+// Goes up at every sign-in, sign-out or change of account, but not when a login is renewed. Slow
+// work remembers the number it started with, so it notices even when the same person is back.
+let signIns = 0;
+let signedIn: string | null | undefined;
+export function currentSignIn() {
+  return signIns;
+}
 
 // Exports hold personal financial data, so each one is deleted from the cache
 // once it is replaced or the user finishes with it.
@@ -32,15 +46,29 @@ export function setCurrentExport(file: CurrentGeneratedExport, platform: ExportF
   currentExport = file;
 }
 
+/** True while this very export, and not a newer one, is the one being held. */
+export function isExportHeld(job: ExportJob) {
+  return currentExport?.exportId === job.exportId && currentExport.ownerId === job.ownerId;
+}
+
+/** The user is done with this export. A newer one is left alone. */
+export function finishExport(job: ExportJob | null, platform: ExportFilePlatform = defaultPlatform) {
+  if (job && isExportHeld(job)) clearCurrentExport(platform);
+}
+
 /** Pass the signed-in user's id to get only an export that account made. */
 export function getCurrentExport(ownerId?: string | null) {
   if (ownerId === undefined) return currentExport;
   return ownerId && currentExport?.ownerId === ownerId ? currentExport : null;
 }
 
-/** Deletes a held export that belongs to anyone other than this user (or to
- * nobody signed in), e.g. after sign-out or switching accounts. */
+/** Call whenever the session changes. Deletes a held export that belongs to anyone other than
+ * this user (or to nobody signed in), e.g. after sign-out or switching accounts. */
 export function clearCurrentExportUnlessOwner(ownerId: string | null, platform: ExportFilePlatform = defaultPlatform) {
+  if (ownerId !== signedIn) {
+    signedIn = ownerId;
+    signIns += 1;
+  }
   if (currentExport && (!ownerId || currentExport.ownerId !== ownerId)) clearCurrentExport(platform);
 }
 
@@ -50,10 +78,10 @@ export function clearCurrentExport(platform: ExportFilePlatform = defaultPlatfor
 }
 
 export type ExportFilePlatform = {
-  writeText: (fileName: string, content: string) => { uri: string; size: number | null };
+  writeText: (job: ExportJob, fileName: string, content: string) => { uri: string; size: number | null };
   readBytes: (uri: string) => Promise<ArrayBuffer>;
   printHtml: (html: string) => Promise<{ uri: string; numberOfPages?: number }>;
-  moveToExports: (uri: string, fileName: string) => Promise<{ uri: string; size: number | null }>;
+  moveToExports: (uri: string, job: ExportJob, fileName: string) => Promise<{ uri: string; size: number | null }>;
   isSharingAvailable: () => Promise<boolean>;
   share: (
     uri: string,
@@ -64,17 +92,35 @@ export type ExportFilePlatform = {
   exists?: (uri: string) => boolean;
 };
 
-function exportDirectory() {
-  const directory = new Directory(Paths.cache, 'fincoach-exports');
+let removedLeftovers = false;
+
+function exportDirectory({ ownerId, exportId }: ExportJob) {
+  if (!removedLeftovers) {
+    removedLeftovers = true;
+    // The app was closed while it held these, so nobody can open them any more.
+    try {
+      const leftovers = new Directory(Paths.cache, 'fincoach-exports');
+      if (leftovers.exists) leftovers.delete();
+    } catch (error) {
+      console.warn('Export files of an earlier session could not be removed from the cache.', error);
+    }
+  }
+  const directory = new Directory(Paths.cache, 'fincoach-exports', ownerId, exportId);
   directory.create({ idempotent: true, intermediates: true });
   return directory;
 }
 
 const defaultPlatform: ExportFilePlatform = {
-  writeText(fileName, content) {
-    const file = new File(exportDirectory(), fileName);
-    file.create({ overwrite: true, intermediates: true });
-    file.write(content);
+  writeText(job, fileName, content) {
+    const file = new File(exportDirectory(job), fileName);
+    try {
+      file.create({ overwrite: true, intermediates: true });
+      file.write(content);
+    } catch (error) {
+      // For example a full disk: half of a private file must not stay behind.
+      discardExport(file.uri, defaultPlatform);
+      throw error;
+    }
     return { uri: file.uri, size: file.size };
   },
   readBytes(uri) {
@@ -87,10 +133,10 @@ const defaultPlatform: ExportFilePlatform = {
       height: 842,
     });
   },
-  async moveToExports(uri, fileName) {
+  async moveToExports(uri, job, fileName) {
     const file = new File(uri);
     // move() updates file.uri to the new location.
-    await file.move(new File(exportDirectory(), fileName), { overwrite: true });
+    await file.move(new File(exportDirectory(job), fileName), { overwrite: true });
     return { uri: file.uri, size: file.size };
   },
   isSharingAvailable() {
@@ -109,11 +155,12 @@ const defaultPlatform: ExportFilePlatform = {
 };
 
 export function writeCsvExport(
+  job: ExportJob,
   fileName: string,
   content: string,
   platform: ExportFilePlatform = defaultPlatform,
 ): GeneratedExportFile {
-  const file = platform.writeText(fileName, content);
+  const file = platform.writeText(job, fileName, content);
   return { ...file, mimeType: 'text/csv' };
 }
 
@@ -128,13 +175,14 @@ export async function writePdfExport(
 /** Printing names the PDF with a random UUID; move it so the shared file keeps
  * the export name shown to the user and its real size is known. */
 export async function writeNamedPdfExport(
+  job: ExportJob,
   fileName: string,
   html: string,
   platform: ExportFilePlatform = defaultPlatform,
 ): Promise<GeneratedExportFile> {
   const printed = await platform.printHtml(html);
   try {
-    const file = await platform.moveToExports(printed.uri, fileName);
+    const file = await platform.moveToExports(printed.uri, job, fileName);
     return { ...file, mimeType: 'application/pdf' };
   } catch (error) {
     discardExport(printed.uri, platform);
@@ -152,11 +200,13 @@ export function readExportFileBytes(
 export async function shareExportFile(
   file: GeneratedExportFile,
   platform: ExportFilePlatform = defaultPlatform,
+  /** Asked last of all, because the user may have signed out while sharing was being prepared. */
+  isStillWanted: () => boolean = () => true,
 ) {
   if (!(await platform.isSharingAvailable())) {
     throw new Error('Sharing is not available on this device.');
   }
-  if (platform.exists && !platform.exists(file.uri)) {
+  if (!isStillWanted() || (platform.exists && !platform.exists(file.uri))) {
     throw new Error('This export file is no longer on the device. Generate the export again.');
   }
   await platform.share(file.uri, {

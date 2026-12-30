@@ -8,6 +8,8 @@ import { authColors, authFont } from '@/constants/auth-theme';
 import { formatGoalDate, isoDateToLocalDate, todayIsoDate } from '@/lib/savings-domain';
 
 type DateFieldProps = {
+  /** Offers "Remove deadline", for a date the user may leave empty. */
+  clearable?: boolean;
   error?: string;
   helperText?: string;
   label: string;
@@ -20,12 +22,19 @@ type DateFieldProps = {
   variant?: 'outlined' | 'tonal';
 };
 
-export function DateField({ error, helperText, label, leadingIcon, maximumDate, minimumDate, onChange, placeholder = 'Select date', value, variant = 'outlined' }: DateFieldProps) {
+export function DateField({ clearable = false, error, helperText, label, leadingIcon, maximumDate, minimumDate, onChange, placeholder = 'Select date', value, variant = 'outlined' }: DateFieldProps) {
   const [showPicker, setShowPicker] = useState(false);
-  const selectedDate = isoDateToLocalDate(value) ?? isoDateToLocalDate(minimumDate ?? '') ?? new Date();
-  const [visibleMonth, setVisibleMonth] = useState(
-    () => new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1),
-  );
+  const [visibleMonth, setVisibleMonth] = useState(firstMonth);
+
+  /** The month of the chosen date, or the nearest one with a day that can be chosen. An old deadline
+   * can lie before the limits. */
+  function firstMonth() {
+    let day = value || minimumDate || todayIsoDate();
+    if (minimumDate && day < minimumDate) day = minimumDate;
+    if (maximumDate && day > maximumDate) day = maximumDate;
+    const date = isoDateToLocalDate(day) ?? new Date();
+    return new Date(date.getFullYear(), date.getMonth(), 1);
+  }
 
   const year = visibleMonth.getFullYear();
   const month = visibleMonth.getMonth();
@@ -53,7 +62,7 @@ export function DateField({ error, helperText, label, leadingIcon, maximumDate, 
   }
 
   function openPicker() {
-    setVisibleMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1));
+    setVisibleMonth(firstMonth());
     setShowPicker(true);
   }
 
@@ -161,7 +170,7 @@ export function DateField({ error, helperText, label, leadingIcon, maximumDate, 
             </View>
 
             <View style={calendarActionsStyle}>
-              {value ? <Pressable accessibilityRole="button" onPress={() => { onChange(''); setShowPicker(false); }} style={cancelButtonStyle}><Text style={removeTextStyle}>Remove deadline</Text></Pressable> : <View />}
+              {clearable && value ? <Pressable accessibilityRole="button" onPress={() => { onChange(''); setShowPicker(false); }} style={cancelButtonStyle}><Text style={removeTextStyle}>Remove deadline</Text></Pressable> : <View />}
               <Pressable accessibilityRole="button" onPress={() => setShowPicker(false)} style={cancelButtonStyle}><Text style={cancelTextStyle}>Cancel</Text></Pressable>
             </View>
           </View>

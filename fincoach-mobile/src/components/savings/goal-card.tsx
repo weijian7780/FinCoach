@@ -4,22 +4,22 @@ import { Pressable, View } from 'react-native';
 import { ProgressRing } from '@/components/savings/progress-ring';
 import { AppText as Text } from '@/components/ui/app-text';
 import { authColors, authFont } from '@/constants/auth-theme';
-import { formatGoalDate, formatMoney, getGoalStatus, getSavingsMetrics, todayIsoDate } from '@/lib/savings-domain';
+import { formatGoalDate, formatMoney, getGoalStatus, getSavingsMetrics } from '@/lib/savings-domain';
 import type { SavingsGoal } from '@/lib/types';
 
-type GoalCardProps = { goal: SavingsGoal; onPress: () => void };
+type GoalCardProps = { goal: SavingsGoal; onPress: () => void; today: string };
 
-export function GoalCard({ goal, onPress }: GoalCardProps) {
+export function GoalCard({ goal, onPress, today }: GoalCardProps) {
   const metrics = getSavingsMetrics(goal.current_amount, goal.target_amount);
   const status = getGoalStatus(
     { currentAmount: goal.current_amount, targetAmount: goal.target_amount, createdAt: goal.created_at, deadline: goal.deadline },
-    todayIsoDate(),
+    today,
   );
 
   return (
     <Pressable
       accessibilityHint="Opens goal details and contribution history"
-      accessibilityLabel={`${goal.name}, ${metrics.percentage} percent saved`}
+      accessibilityLabel={`${goal.name}, ${metrics.percentLabel} saved`}
       accessibilityRole="button"
       onPress={onPress}
       style={({ pressed }) => [cardStyle, pressed && { opacity: 0.88, transform: [{ scale: 0.995 }] }]}>
@@ -40,7 +40,7 @@ export function GoalCard({ goal, onPress }: GoalCardProps) {
 
       <View style={{ alignItems: 'center', paddingVertical: 14 }}>
         <ProgressRing color={status.color} progress={metrics.ratio}>
-          <Text style={{ fontSize: 18, fontFamily: authFont.bold, color: status.color }}>{metrics.percentage}%</Text>
+          <Text style={{ fontSize: 18, fontFamily: authFont.bold, color: status.color }}>{metrics.percentLabel}</Text>
           <Text style={{ marginTop: 2, fontSize: 18, fontFamily: authFont.bold, color: authColors.onSurface }}>
             {formatMoney(metrics.currentAmount)}
           </Text>

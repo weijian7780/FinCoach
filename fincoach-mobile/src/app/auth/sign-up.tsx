@@ -8,6 +8,7 @@ import { AppText as Text, AppTextInput as TextInput } from '@/components/ui/app-
 import { AuthBackdrop } from '@/components/ui/auth-backdrop';
 import { authColors, authRadius, authSpacing, authType } from '@/constants/auth-theme';
 import { useAuth } from '@/lib/auth-context';
+import { SIGN_IN_NOT_FINISHED } from '@/lib/auth-recovery';
 
 export default function SignUpScreen() {
   const { signInWithGoogle, signUpWithEmail } = useAuth();
@@ -22,8 +23,16 @@ export default function SignUpScreen() {
     setError(null);
     setSubmitting(true);
     // Full name is collected on the profile setup screen that follows sign-up.
-    const result = await signUpWithEmail(email.trim(), password, '');
-    setSubmitting(false);
+    let result: Awaited<ReturnType<typeof signUpWithEmail>>;
+    try {
+      result = await signUpWithEmail(email.trim(), password, '');
+    } catch (caught) {
+      console.warn('Registration failed.', caught);
+      setError(SIGN_IN_NOT_FINISHED);
+      return;
+    } finally {
+      setSubmitting(false);
+    }
 
     if (!result.ok) {
       setError(result.message);
@@ -41,8 +50,16 @@ export default function SignUpScreen() {
   async function handleGoogleSignup() {
     setError(null);
     setSubmitting(true);
-    const result = await signInWithGoogle();
-    setSubmitting(false);
+    let result: Awaited<ReturnType<typeof signInWithGoogle>>;
+    try {
+      result = await signInWithGoogle();
+    } catch (caught) {
+      console.warn('Google registration failed.', caught);
+      setError(SIGN_IN_NOT_FINISHED);
+      return;
+    } finally {
+      setSubmitting(false);
+    }
 
     if (!result.ok) {
       setError(result.message);

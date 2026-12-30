@@ -7,10 +7,12 @@ import { authColors, authFont } from '@/constants/auth-theme';
 export function ChipGroup({
   options,
   value,
+  disabled = false,
   onSelect,
 }: {
   options: readonly string[];
   value: string | null;
+  disabled?: boolean;
   onSelect: (value: string) => void;
 }) {
   return (
@@ -20,6 +22,7 @@ export function ChipGroup({
         return (
           <Pressable
             key={option}
+            disabled={disabled}
             onPress={() => onSelect(option)}
             style={{
               paddingHorizontal: 14,

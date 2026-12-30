@@ -1,3 +1,4 @@
+import { parseAmount } from './savings-domain';
 import type {
   AlertFilter,
   AlertRecord,
@@ -23,6 +24,10 @@ export type UpcomingReminderGroups = {
   nextUp: BillReminder[];
   thisWeek: BillReminder[];
   later: BillReminder[];
+  /** Switched off by the user. */
+  paused: BillReminder[];
+  /** One-time reminders that were sent. That does not say whether the bill was paid. */
+  finished: BillReminder[];
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -143,10 +148,8 @@ export function getCrossedSavingsMilestones(
   const target = toCents(targetAmount);
   if (target <= 0 || current <= previous) return [];
 
-  return MILESTONES.filter((milestone) => {
-    const threshold = Math.round((target * milestone) / 100);
-    return previous < threshold && current >= threshold;
-  });
+  // Compared in whole numbers: a rounded threshold would count RM 25.00 of RM 100.01 as 25%.
+  return MILESTONES.filter((milestone) => previous * 100 < target * milestone && target * milestone <= current * 100);
 }
 
 export function buildBudgetDedupeKey(input: {
@@ -297,6 +300,44 @@ export function calculateSavingsReminderAt(
   return utc?.toISOString() ?? null;
 }
 
+// Reminders are entered, listed and sent in Malaysia time, whatever zone the phone is set to.
+const REMINDER_TIME_ZONE = 'Asia/Kuala_Lumpur';
+
+/** The due date and time as the reminder form shows them. */
+export function reminderDueParts(dueAt: string): { date: string; time: string } {
+  const due = new Date(dueAt);
+  if (Number.isNaN(due.getTime())) return { date: '', time: '09:00' };
+  const local = new Date(due.getTime() + timeZoneOffsetMilliseconds(due, REMINDER_TIME_ZONE)).toISOString();
+  return { date: local.slice(0, 10), time: local.slice(11, 16) };
+}
+
+/** The moment of a date and time from the reminder form, or '' when one of them is missing. */
+export function reminderDueAt(date: string, time: string): string {
+  return calculateSavingsReminderAt(date, 0, time, REMINDER_TIME_ZONE) ?? '';
+}
+
+/** A one-time reminder whose notification moment was handled already. It is never sent twice. */
+export function isAlreadySent(
+  reminder: Pick<BillReminder, 'recurrence' | 'due_at' | 'lead_days' | 'last_triggered_at'>,
+): boolean {
+  const trigger = calculateNextBillTrigger(reminder.due_at, reminder.lead_days);
+  return reminder.recurrence === 'none' && reminder.last_triggered_at !== null && trigger !== null
+    && Date.parse(trigger) === Date.parse(reminder.last_triggered_at);
+}
+
+/** Why a reminder cannot simply be turned on: it was due already, or only its early notice is too
+ * late. The server would then send it at once, or a whole row of old ones. */
+export type TimingProblem = 'due passed' | 'notice passed';
+
+export function timingProblem(
+  reminder: Pick<BillReminder, 'due_at' | 'lead_days'>,
+  now = Date.now(),
+): TimingProblem | null {
+  if (!(Date.parse(reminder.due_at) > now)) return 'due passed';
+  const trigger = calculateNextBillTrigger(reminder.due_at, reminder.lead_days);
+  return trigger && Date.parse(trigger) > now ? null : 'notice passed';
+}
+
 export function validateBillReminderInput(
   input: BillReminderValidationInput,
   now = new Date().toISOString(),
@@ -307,7 +348,7 @@ export function validateBillReminderInput(
   else if (title.length > 100) errors.title = 'Reminder title must be 100 characters or fewer.';
 
   const amount = input.amount.trim();
-  if (amount && (!/^\d+(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0)) {
+  if (amount && (parseAmount(amount) ?? 0) <= 0) {
     errors.amount = 'Enter a valid amount greater than RM 0.';
   }
 
@@ -370,9 +411,10 @@ export function formatReminderDue(
     : difference === 1
       ? 'Tomorrow'
       : new Intl.DateTimeFormat('en-MY', {
+        timeZone,
         day: 'numeric',
         month: 'short',
-        ...(due.getUTCFullYear() === reference.getUTCFullYear() ? {} : { year: 'numeric' }),
+        ...(zonedDateKey(due, timeZone).slice(0, 4) === zonedDateKey(reference, timeZone).slice(0, 4) ? {} : { year: 'numeric' }),
       }).format(due);
   const timeLabel = new Intl.DateTimeFormat('en-MY', {
     timeZone,
@@ -383,16 +425,20 @@ export function formatReminderDue(
   return `${dateLabel} · ${timeLabel}`;
 }
 
-/** Groups a chronological reminder list into the three sections used by the UI. */
+/** Groups a chronological reminder list into the sections used by the UI. */
 export function groupUpcomingReminders(
   reminders: BillReminder[],
   now = new Date().toISOString(),
   timeZone = 'Asia/Kuala_Lumpur',
 ): UpcomingReminderGroups {
   const referenceKey = zonedDateKey(now, timeZone);
-  const groups: UpcomingReminderGroups = { nextUp: [], thisWeek: [], later: [] };
+  const groups: UpcomingReminderGroups = { nextUp: [], thisWeek: [], later: [], paused: [], finished: [] };
 
   for (const reminder of reminders) {
+    if (!reminder.enabled) {
+      groups[isAlreadySent(reminder) ? 'finished' : 'paused'].push(reminder);
+      continue;
+    }
     const due = new Date(reminder.due_at);
     if (Number.isNaN(due.getTime())) {
       groups.later.push(reminder);

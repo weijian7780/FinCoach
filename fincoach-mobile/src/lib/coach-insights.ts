@@ -1,3 +1,4 @@
+import { progressLabel } from './savings-domain';
 import type {
   MonthlyBudget,
   SavingsGoal,
@@ -100,7 +101,6 @@ function savingsCard(
   if (!goal) return null;
 
   const remaining = roundMoney(goal.target_amount - goal.current_amount);
-  const percentage = Math.round((goal.current_amount / goal.target_amount) * 100);
   const deadline = goal.deadline
     ? ` · Due ${new Intl.DateTimeFormat('en-MY', {
       day: 'numeric',
@@ -114,7 +114,7 @@ function savingsCard(
     id: 'savings',
     tone: 'neutral',
     title: `${formatMoney(remaining)} to ${goal.name}`,
-    detail: `${percentage}% saved${deadline}`,
+    detail: `${progressLabel(goal.current_amount / goal.target_amount)} saved${deadline}`,
     prompt: `Am I on track for my ${goal.name} goal?`,
   };
 }

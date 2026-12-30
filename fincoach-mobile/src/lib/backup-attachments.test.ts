@@ -76,7 +76,7 @@ describe('attachment recovery contract', () => {
   });
   test('blocks missing required files and cleans earlier copies', async () => {
     const { files, client } = storage();
-    await expect(captureBackupAttachments('owner', 'backup', sourceWithPaths(['owner/source.png', 'owner/missing.png']), client, hash)).rejects.toThrow('unavailable');
+    await expect(captureBackupAttachments('owner', 'backup', sourceWithPaths(['owner/source.png', 'owner/missing.png']), client, hash)).rejects.toThrow('FinCoach could not read the receipt photo of');
     expect([...files.keys()]).toEqual(['receipts/owner/source.png']);
   });
   test('blocks a corrupted saved attachment before restoring records', async () => {

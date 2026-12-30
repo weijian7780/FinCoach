@@ -1,7 +1,7 @@
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Crypto from 'expo-crypto';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14,14 +14,19 @@ import { authColors, authFont } from '@/constants/auth-theme';
 import { emitBudgetAlertsAfterTransactionChange } from '@/lib/alert-events';
 import { summarizeBudgetAlerts } from '@/lib/alerts-domain';
 import { useAuth } from '@/lib/auth-context';
-import { parseMoney } from '@/lib/savings-domain';
+import { amountText, parseAmount } from '@/lib/savings-domain';
 import { showTab } from '@/lib/show-tab';
 import { fetchProfile } from '@/lib/profile';
 import { buildProfileIncomeDraft, findSimilarIncomeEntries, transactionMatchesInput, type TransactionFormInput, type TransactionType, validateTransactionInput } from '@/lib/transaction-domain';
-import { createTransactionWithRecovery, fetchIncomeCandidates, fetchTransaction, fetchTransactionCategories, TransactionDraftConflictError, updateTransaction } from '@/lib/transactions';
+import { changedFields, createTransactionWithRecovery, editTransaction, fetchIncomeCandidates, fetchTransaction, fetchTransactionCategories, TransactionDraftConflictError } from '@/lib/transactions';
 import type { Category, TransactionWithCategory, TransactionWriteInput } from '@/lib/types';
+import { findUnseenSave, forgetSave } from '@/lib/unseen-saves';
 
 const today = malaysiaToday;
+
+function formOf(transaction: TransactionWithCategory): TransactionFormInput {
+  return { type: transaction.category.type, amount: String(transaction.amount), source: transaction.source, description: transaction.description ?? '', transactionDate: transaction.transaction_date, categoryId: transaction.category_id };
+}
 
 export default function ManageTransactionScreen() {
   const insets = useSafeAreaInsets();
@@ -40,6 +45,8 @@ export default function ManageTransactionScreen() {
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [existingTransaction, setExistingTransaction] = useState<TransactionWithCategory | null>(null);
@@ -47,6 +54,9 @@ export default function ManageTransactionScreen() {
   const attemptedPayload = useRef<TransactionWriteInput | null>(null);
   const submitting = useRef(false);
   const draftRevision = useRef(0);
+  // What the user has changed on this form, so a load that finishes later cannot undo it.
+  const typed = useRef<Partial<TransactionFormInput>>({});
+  const typedFor = useRef('');
   const alive = useRef(true);
 
   useEffect(() => {
@@ -54,46 +64,58 @@ export default function ManageTransactionScreen() {
     return () => { alive.current = false; };
   }, []);
 
+  /** Shows loaded values, except in the fields the user has changed. */
+  const fillForm = useCallback((loaded: TransactionFormInput, available: Category[]) => {
+    const form = { ...loaded, ...typed.current };
+    if (typed.current.categoryId === undefined && form.type !== loaded.type) form.categoryId = available.find((category) => category.type === form.type)?.id ?? null;
+    setType(form.type);
+    setAmount(form.amount);
+    setSource(form.source);
+    setDescription(form.description);
+    setTransactionDate(form.transactionDate);
+    setCategoryId(form.categoryId);
+  }, []);
+
   useEffect(() => {
     if (!userId) return;
     let active = true;
+    const target = [userId, transactionId, profileIncome].join('|');
+    if (typedFor.current !== target) { typedFor.current = target; typed.current = {}; }
     draftId.current = Crypto.randomUUID();
     attemptedPayload.current = null;
     Promise.all([fetchTransactionCategories(userId), transactionId ? fetchTransaction(transactionId, userId) : Promise.resolve(null), profileIncome ? fetchProfile(userId) : Promise.resolve(null)])
       .then(([loadedCategories, transaction, savedProfile]) => {
         if (!active) return;
+        setLoadFailed(Boolean(transactionId && !transaction));
         setCategories(loadedCategories);
-        if (transaction) {
-          setExistingTransaction(transaction);
-          setType(transaction.category.type);
-          setAmount(String(transaction.amount));
-          setSource(transaction.source);
-          setDescription(transaction.description ?? '');
-          setTransactionDate(transaction.transaction_date);
-          setCategoryId(transaction.category_id);
-        } else if (profileIncome) {
-          // Read the saved profile once. Later profile refreshes must not overwrite typed values.
-          const draft = savedProfile ? buildProfileIncomeDraft(savedProfile, loadedCategories, today()) : null;
-          setType('income');
-          setAmount(draft?.amount ?? '');
-          setSource(draft?.source ?? '');
-          setDescription('');
-          setTransactionDate(draft?.transactionDate ?? today());
-          setCategoryId(draft?.categoryId ?? null);
-          if (!draft) setMessage('No valid saved monthly amount is available. Enter the money you received.');
-        } else {
-          setCategoryId(loadedCategories.find((category) => category.type === 'expense')?.id ?? null);
-        }
-      }).catch(() => { if (active) setMessage('Could not load the transaction form.'); })
+        if (transactionId && !transaction) { setMessage('Transaction not found.'); return; }
+        if (transaction) setExistingTransaction(transaction);
+        // Read the saved profile once. Later profile refreshes must not overwrite typed values.
+        const income = profileIncome && savedProfile ? buildProfileIncomeDraft(savedProfile, loadedCategories, today()) : null;
+        const firstOf = (wanted: TransactionType) => loadedCategories.find((category) => category.type === wanted)?.id ?? null;
+        const loaded: TransactionFormInput = transaction
+          ? formOf(transaction)
+          : income ?? { type: profileIncome ? 'income' : 'expense', amount: '', source: '', description: '', transactionDate: today(), categoryId: profileIncome ? null : firstOf('expense') };
+        // After a failed first load the user may have typed already; keep what they typed.
+        fillForm(loaded, loadedCategories);
+        if (profileIncome && !income) setMessage('No valid saved monthly amount is available. Enter the money you received.');
+      }).catch(() => { if (active) { setLoadFailed(true); setMessage('Could not load the transaction form.'); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [transactionId, userId, profileIncome]);
+  }, [transactionId, userId, profileIncome, loadAttempt, fillForm]);
 
   const visibleCategories = useMemo(() => categories.filter((category) => category.type === type), [categories, type]);
-  function selectType(next: TransactionType) {
+  function noteChange(change: Partial<TransactionFormInput>) {
     draftRevision.current += 1;
+    typed.current = { ...typed.current, ...change };
+    if (typed.current.categoryId === undefined) delete typed.current.categoryId;
+  }
+  function selectType(next: TransactionType) {
+    if (next === type) return;
+    const nextCategory = categories.find((category) => category.type === next)?.id;
+    noteChange({ type: next, categoryId: nextCategory });
     setType(next);
-    setCategoryId(categories.find((category) => category.type === next)?.id ?? null);
+    setCategoryId(nextCategory ?? null);
     setErrors({});
   }
 
@@ -150,8 +172,12 @@ export default function ManageTransactionScreen() {
     return false;
   }
 
+  function loadAgain() { setLoading(true); setMessage(null); setLoadAttempt((attempt) => attempt + 1); }
+
   async function save() {
     if (!userId || loading || submitting.current) return;
+    // Without its categories (or the transaction being edited) the form cannot be saved: load again.
+    if (loadFailed) { loadAgain(); return; }
     // Synchronous guard closes the gap before React renders the disabled save button.
     submitting.current = true;
     const submittedRevision = draftRevision.current;
@@ -161,18 +187,25 @@ export default function ManageTransactionScreen() {
       const nextErrors = validateTransactionInput(input, categories, today());
       setErrors(nextErrors);
       if (Object.keys(nextErrors).length) return;
-      const value = parseMoney(amount);
+      const value = parseAmount(amount);
       if (value == null || categoryId == null) return;
-      const payload: TransactionWriteInput = { id: draftId.current!, category_id: categoryId, amount: value, transaction_date: transactionDate, description: description.trim() || null, source: source.trim(), receipt_image_path: existingTransaction?.receipt_image_path ?? null };
+      const payload: TransactionWriteInput = { id: draftId.current!, category_id: categoryId, amount: value, transaction_date: transactionDate, description: description.trim() || null, source: source.trim(), receipt_image_path: null };
       // A prior uncertain attempt is resolved before submitting edited draft values.
       if (!transactionId && attemptedPayload.current) {
         const previous = await fetchTransaction(attemptedPayload.current.id, userId);
         if (!alive.current) return;
         if (previous) {
+          void forgetSave(userId, previous.id);
           if (!transactionMatchesInput(previous, payload)) { await reviewSavedPayment(previous); return; }
           await syncBudgetAlerts(null, previous);
           return;
         }
+      }
+      if (!transactionId) {
+        // Another entry, typed or scanned, may have been saved although it was reported as failed.
+        const unseen = await findUnseenSave(userId, type, payload, (savedId) => fetchTransaction(savedId, userId));
+        if (!alive.current) return;
+        if (unseen) { void forgetSave(userId, unseen.id); await reviewSavedPayment(unseen); return; }
       }
       if (!await confirmSimilarPayment(input, payload) || !alive.current) return;
       // Keyboard input can still change a focused field during an asynchronous check.
@@ -181,17 +214,33 @@ export default function ManageTransactionScreen() {
         setMessage('The payment details changed. Review them and save again.');
         return;
       }
+      if (transactionId) {
+        if (existingTransaction?.id !== transactionId) { loadAgain(); return; }
+        const { category_id, amount: newAmount, transaction_date, description: note, source: shop } = payload;
+        const changes = changedFields(existingTransaction, { category_id, amount: newAmount, transaction_date, description: note, source: shop });
+        const result = await editTransaction(existingTransaction, changes, userId);
+        if (!alive.current) return;
+        if ('saved' in result) { await syncBudgetAlerts(existingTransaction, result.saved); return; }
+        if (!result.newer) { setLoadFailed(true); setMessage('Transaction not found.'); return; }
+        // Changed elsewhere meanwhile, for example by a scan. Show that with the user's own changes on top.
+        // A field that was typed back to its old value is not a change and must not hide the new one.
+        typed.current = {
+          ...('amount' in changes && { amount }), ...('source' in changes && { source }), ...('description' in changes && { description }),
+          ...('transaction_date' in changes && { transactionDate }), ...('category_id' in changes && { type, categoryId }),
+        };
+        setExistingTransaction(result.newer);
+        fillForm(formOf(result.newer), categories);
+        setMessage('The payment details changed. Review them and save again.');
+        return;
+      }
       attemptedPayload.current = payload;
-      // The draft UUID belongs only to creates. Editing must retain the stored transaction ID.
-      const { id, ...editablePayload } = payload;
-      const saved = transactionId
-        ? await updateTransaction(transactionId, userId, editablePayload)
-        : await createTransactionWithRecovery(userId, { id, ...editablePayload });
+      const saved = await createTransactionWithRecovery(userId, payload, undefined, type);
       if (!alive.current) return;
-      await syncBudgetAlerts(existingTransaction, saved);
+      void forgetSave(userId, saved.id);
+      await syncBudgetAlerts(null, saved);
     } catch (caught) {
       if (!alive.current) return;
-      if (caught instanceof TransactionDraftConflictError) await reviewSavedPayment(caught.existing);
+      if (caught instanceof TransactionDraftConflictError) { void forgetSave(userId, caught.existing.id); await reviewSavedPayment(caught.existing); }
       else setMessage('Could not confirm that this transaction was saved. Check your connection and retry. Your earlier attempt will be checked first.');
     } finally {
       submitting.current = false;
@@ -199,18 +248,28 @@ export default function ManageTransactionScreen() {
     }
   }
 
+  /** Scanning from Edit updates this expense. An income entry is never turned into an expense. */
+  function openScan() {
+    if (submitting.current) return;
+    if (!transactionId) { router.replace('/transactions/scan' as never); return; }
+    if (loading) return;
+    // Until the edited entry is known, a scan could replace the wrong record.
+    if (loadFailed || existingTransaction?.id !== transactionId) { loadAgain(); return; }
+    router.replace((existingTransaction.category.type === 'expense' ? { pathname: '/transactions/scan', params: { transactionId, version: existingTransaction.updated_at } } : '/transactions/scan') as never);
+  }
+
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, backgroundColor: authColors.surface }}>
       <View style={[header, { paddingTop: insets.top + 8 }]}><Pressable onPress={() => router.back()} style={back}><MaterialIcons name="arrow-back" size={27} color={authColors.onSurface} /></Pressable><Text style={title}>{transactionId ? 'Edit Transaction' : 'Add Transaction'}</Text></View>
-      <View style={tabs}><Pressable onPress={() => {}} style={activeTab}><Text style={activeTabText}>Manual</Text></Pressable><Pressable onPress={() => router.replace('/transactions/scan' as never)} style={tab}><Text style={tabText}>Scan Receipt</Text></Pressable></View>
+      <View style={tabs}><Pressable onPress={() => {}} style={activeTab}><Text style={activeTabText}>Manual</Text></Pressable><Pressable onPress={openScan} style={tab}><Text style={tabText}>Scan Receipt</Text></Pressable></View>
       {loading ? <View style={center}><ActivityIndicator color={authColors.primary} /></View> : <ScrollView pointerEvents={saving ? 'none' : 'auto'} style={{ flex: 1 }} keyboardDismissMode="on-drag" keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 30, gap: 18 }}>
         {profileIncome ? <Text style={label}>Confirm the money you received. Saving adds this payment to Reports.</Text> : null}
         <View style={segmented}><TypeButton active={type === 'expense'} label="Expense" onPress={() => selectType('expense')} /><TypeButton active={type === 'income'} label="Income" onPress={() => selectType('income')} /></View>
-        <View style={amountCard}><Text style={fieldLabel}>Amount</Text><View style={{ flexDirection: 'row', alignItems: 'baseline' }}><Text style={rm}>RM</Text><TextInput editable={!saving} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={authColors.outline} value={amount} onChangeText={(value) => { draftRevision.current += 1; setAmount(value.replace(/[^0-9.]/g, '')); setErrors((old) => ({ ...old, amount: '' })); }} style={amountInput} /></View>{errors.amount ? <Text style={errorText}>{errors.amount}</Text> : null}</View>
-        <View style={{ gap: 8 }}><Text style={label}>Category</Text><View style={categoryGrid}>{visibleCategories.map((category) => <Pressable key={category.id} onPress={() => { draftRevision.current += 1; setCategoryId(category.id); setErrors((old) => ({ ...old, categoryId: '' })); }} style={[categoryButton, categoryId === category.id && selectedCategory]}><CategoryIcon category={category} size={28} glyphSize={20} backgroundColor="transparent" /><Text numberOfLines={1} style={[categoryText, categoryId === category.id && { color: authColors.primary }]}>{category.name}</Text></Pressable>)}</View>{errors.categoryId ? <Text style={errorText}>{errors.categoryId}</Text> : null}</View>
-        <Field editable={!saving} label={type === 'expense' ? 'Merchant' : 'Income source'} value={source} placeholder={type === 'expense' ? 'e.g. Campus Cafeteria' : 'e.g. Part-time salary'} error={errors.source} onChange={(value) => { draftRevision.current += 1; setSource(value); setErrors((old) => ({ ...old, source: '' })); }} />
-        <TransactionDateField value={transactionDate} error={errors.transactionDate} onChange={(value) => { draftRevision.current += 1; setTransactionDate(value); setErrors((old) => ({ ...old, transactionDate: '' })); }} />
-        <Field editable={!saving} label="Note (optional)" value={description} placeholder="Add a description…" error={errors.description} onChange={(value) => { draftRevision.current += 1; setDescription(value); setErrors((old) => ({ ...old, description: '' })); }} />
+        <View style={amountCard}><Text style={fieldLabel}>Amount</Text><View style={{ flexDirection: 'row', alignItems: 'baseline' }}><Text style={rm}>RM</Text><TextInput editable={!saving} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={authColors.outline} value={amount} onChangeText={(value) => { noteChange({ amount: amountText(value) }); setAmount(amountText(value)); setErrors((old) => ({ ...old, amount: '' })); }} style={amountInput} /></View>{errors.amount ? <Text style={errorText}>{errors.amount}</Text> : null}</View>
+        <View style={{ gap: 8 }}><Text style={label}>Category</Text><View style={categoryGrid}>{visibleCategories.map((category) => <Pressable key={category.id} onPress={() => { noteChange({ categoryId: category.id }); setCategoryId(category.id); setErrors((old) => ({ ...old, categoryId: '' })); }} style={[categoryButton, categoryId === category.id && selectedCategory]}><CategoryIcon category={category} size={28} glyphSize={20} backgroundColor="transparent" /><Text numberOfLines={1} style={[categoryText, categoryId === category.id && { color: authColors.primary }]}>{category.name}</Text></Pressable>)}</View>{errors.categoryId ? <Text style={errorText}>{errors.categoryId}</Text> : null}</View>
+        <Field editable={!saving} label={type === 'expense' ? 'Merchant' : 'Income source'} value={source} placeholder={type === 'expense' ? 'e.g. Campus Cafeteria' : 'e.g. Part-time salary'} error={errors.source} onChange={(value) => { noteChange({ source: value }); setSource(value); setErrors((old) => ({ ...old, source: '' })); }} />
+        <TransactionDateField value={transactionDate} error={errors.transactionDate} onChange={(value) => { noteChange({ transactionDate: value }); setTransactionDate(value); setErrors((old) => ({ ...old, transactionDate: '' })); }} />
+        <Field editable={!saving} label="Note (optional)" value={description} placeholder="Add a description…" error={errors.description} onChange={(value) => { noteChange({ description: value }); setDescription(value); setErrors((old) => ({ ...old, description: '' })); }} />
         {message ? <Text style={messageBox}>{message}</Text> : null}
         <Pressable disabled={saving} onPress={() => void save()} style={[saveButton, saving && { opacity: 0.65 }]}>{saving ? <ActivityIndicator color={authColors.onPrimary} /> : <MaterialIcons name="check" size={22} color={authColors.onPrimary} />}<Text style={saveText}>{saving ? 'Saving…' : transactionId ? 'Save changes' : 'Add transaction'}</Text></Pressable>
       </ScrollView>}
