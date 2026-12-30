@@ -11,7 +11,8 @@ type ProgressRingProps = PropsWithChildren<{
 export function ProgressRing({ children, color, progress, size = 140, strokeWidth = 11 }: ProgressRingProps) {
   const boundedProgress = Math.min(1, Math.max(0, progress));
   const segmentCount = 40;
-  const activeSegments = Math.round(boundedProgress * segmentCount);
+  // The ring closes only when the goal is really reached.
+  const activeSegments = boundedProgress === 1 ? segmentCount : Math.min(segmentCount - 1, Math.round(boundedProgress * segmentCount));
   const segmentWidth = Math.max(3, strokeWidth * 0.34);
   const radius = (size - strokeWidth) / 2;
   const center = size / 2;

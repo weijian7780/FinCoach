@@ -148,10 +148,8 @@ export function getCrossedSavingsMilestones(
   const target = toCents(targetAmount);
   if (target <= 0 || current <= previous) return [];
 
-  return MILESTONES.filter((milestone) => {
-    const threshold = Math.round((target * milestone) / 100);
-    return previous < threshold && current >= threshold;
-  });
+  // Compared in whole numbers: a rounded threshold would count RM 25.00 of RM 100.01 as 25%.
+  return MILESTONES.filter((milestone) => previous * 100 < target * milestone && target * milestone <= current * 100);
 }
 
 export function buildBudgetDedupeKey(input: {

@@ -15,7 +15,8 @@ import { fetchMonthlyBudget } from '@/lib/budget';
 import { onBudgetChange } from '@/lib/budget-changes';
 import { monthKey } from '@/lib/budget-domain';
 import { fetchSavingsGoals } from '@/lib/savings';
-import { getSavingsMetrics } from '@/lib/savings-domain';
+import { onSavingsChange } from '@/lib/savings-changes';
+import { formatMoney, getSavingsMetrics } from '@/lib/savings-domain';
 import { fetchTransactions } from '@/lib/transactions';
 import type { MonthlyBudget, SavingsGoal, TransactionWithCategory } from '@/lib/types';
 
@@ -27,6 +28,14 @@ type HomeMoney = {
   budget: MonthlyBudget | null;
   transactions: TransactionWithCategory[] | null;
   /** The last load was not complete. */
+  failed: boolean;
+};
+
+type HomeGoals = {
+  /** The user whose goals these are. Null until they loaded once. */
+  loadedFor: string | null;
+  goals: SavingsGoal[];
+  /** The last load failed. */
   failed: boolean;
 };
 
@@ -44,7 +53,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const { profile, session } = useAuth();
   const userId = session?.user.id;
-  const [goals, setGoals] = useState<SavingsGoal[]>([]);
+  const [savings, setSavings] = useState<HomeGoals>({ loadedFor: null, goals: [], failed: false });
   // The budget and the expenses always come from the same load, or the balance would be wrong.
   const [money, setMoney] = useState<HomeMoney>({ loadedFor: null, budget: null, transactions: null, failed: false });
   const latestRequest = useRef(0);
@@ -59,7 +68,10 @@ export default function HomeScreen() {
       fetchTransactions(userId),
     ]);
     if (request !== latestRequest.current) return;
-    if (goalsResult.status === 'fulfilled') setGoals(goalsResult.value);
+    setSavings((last) => {
+      if (goalsResult.status === 'fulfilled') return { loadedFor: userId, goals: goalsResult.value, failed: false };
+      return last.loadedFor === userId ? { ...last, failed: true } : { loadedFor: null, goals: [], failed: true };
+    });
     const loadedFor = `${userId} ${month}`;
     const budget = budgetResult.status === 'fulfilled' ? budgetResult : null;
     const expenses = transactionsResult.status === 'fulfilled' ? transactionsResult : null;
@@ -73,7 +85,11 @@ export default function HomeScreen() {
   useFocusEffect(useCallback(() => {
     void load();
     if (!userId) return;
-    return onBudgetChange(userId, (changed) => { if (!changed || changed === monthKey()) void load(); });
+    const stops = [
+      onBudgetChange(userId, (changed) => { if (!changed || changed === monthKey()) void load(); }),
+      onSavingsChange(userId, () => void load()),
+    ];
+    return () => stops.forEach((stop) => stop());
   }, [load, userId]));
 
   const topPad = insets.top + 8;
@@ -87,7 +103,8 @@ export default function HomeScreen() {
   // Whole sen, so a budget that is exactly used up leaves 0 and not -0.000000000000004.
   const remaining = budgetLimit != null ? (Math.round(budgetLimit * 100) - Math.round(spent * 100)) / 100 : 0;
   const pctSpent = budgetLimit && budgetLimit > 0 ? Math.min(100, (spent / budgetLimit) * 100) : 0;
-  const topGoal = goals[0];
+  const goalsLoaded = userId !== undefined && savings.loadedFor === userId;
+  const topGoal = goalsLoaded ? savings.goals[0] : undefined;
   const topGoalMetrics = topGoal ? getSavingsMetrics(topGoal.current_amount, topGoal.target_amount) : null;
 
   return (
@@ -210,15 +227,15 @@ export default function HomeScreen() {
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: topGoal ? 12 : 8 }}>
             <Text style={{ fontSize: 18, fontFamily: authFont.bold, color: authColors.onSurface }}>Savings Goal</Text>
             <Pressable onPress={() => router.push('/savings')}>
-              <Text style={{ fontSize: 14, fontFamily: authFont.semibold, color: authColors.primary }}>{topGoal ? 'View all' : 'Add'}</Text>
+              <Text style={{ fontSize: 14, fontFamily: authFont.semibold, color: authColors.primary }}>{goalsLoaded && !topGoal ? 'Add' : 'View all'}</Text>
             </Pressable>
           </View>
           {topGoal ? (
             <View>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
-                <Text style={{ fontSize: 14, fontFamily: authFont.semibold, color: authColors.onSurface }}>{topGoal.name}</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, marginBottom: 6 }}>
+                <Text numberOfLines={1} style={{ flex: 1, fontSize: 14, fontFamily: authFont.semibold, color: authColors.onSurface }}>{topGoal.name}</Text>
                 <Text style={{ fontSize: 13, fontFamily: authFont.regular, color: authColors.onSurfaceVariant }}>
-                  {rm(topGoal.current_amount)} / {rm(topGoal.target_amount)}
+                  {formatMoney(topGoal.current_amount)} / {formatMoney(topGoal.target_amount)}
                 </Text>
               </View>
               <View style={{ height: 8, borderRadius: 999, backgroundColor: authColors.surfaceContainerHigh, overflow: 'hidden' }}>
@@ -227,9 +244,15 @@ export default function HomeScreen() {
             </View>
           ) : (
             <Text style={{ fontSize: 13, fontFamily: authFont.regular, color: authColors.onSurfaceVariant }}>
-              No savings goals yet. Tap “Add” to start one.
+              {goalsLoaded ? 'No savings goals yet. Tap “Add” to start one.' : savings.failed ? 'Could not load your savings goals.' : 'Loading your savings goals…'}
             </Text>
           )}
+          {savings.failed ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 }}>
+              <Text accessibilityRole="alert" style={{ flex: 1, fontSize: 12, fontFamily: authFont.regular, color: authColors.error }}>{goalsLoaded ? 'Could not refresh. These figures may be out of date.' : 'Check your connection and try again.'}</Text>
+              <Pressable accessibilityRole="button" hitSlop={10} onPress={() => void load()}><Text style={secondaryBtnText}>Retry</Text></Pressable>
+            </View>
+          ) : null}
         </View>
 
         <View style={cardStyle}>

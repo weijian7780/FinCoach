@@ -14,6 +14,7 @@ import { explainMissingFiles, removeReplacedPhotos } from '@/lib/backup-repair';
 import { DELETION_PENDING, formatExportBackupError } from '@/lib/export-backup-domain';
 import { deleteBackup, downloadBackupObject, fetchBackup, fetchBackups, fetchBackupSourceData, finishBackupDeletion, restoreFinancialBackup, RestoreOutcomeUnknownError, updateBackupRecord } from '@/lib/export-backup';
 import { currentSignIn } from '@/lib/export-files';
+import { markRestored } from '@/lib/savings-attempts';
 import { useAuth } from '@/lib/auth-context';
 import type { BackupRecord, FinancialBackupDocument } from '@/lib/types';
 import { backupCounts } from '@/lib/backup-v2-domain';
@@ -201,6 +202,7 @@ export default function RestoreBackupScreen() {
         await updateBackupRecord(reviewed.id, userId, { last_restore_status: 'processing' });
         await restoreFinancialBackup(reviewed.id, document, undefined, before);
         committed = true;
+        await markRestored(userId);
         // Upkeep only: if it fails, the restore itself is still complete.
         if (document.schemaVersion === 1) {
           result = await describeRestoredFiles(userId);
@@ -220,6 +222,7 @@ export default function RestoreBackupScreen() {
       ]);
     } catch (error) {
       const isUnknown = error instanceof RestoreOutcomeUnknownError;
+      if (isUnknown) await markRestored(userId);
       if (started && !committed && !isUnknown) await updateBackupRecord(reviewed.id, userId, { last_restore_status: 'failed' }).catch(() => undefined);
       if (!isSameSignIn()) return;
       if (committed) {

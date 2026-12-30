@@ -231,6 +231,16 @@ describe('financial report compiler', () => {
     expect(empty.savings.percentage).toBe(0);
   });
 
+  test('says 100% of the savings only when every target is reached', () => {
+    const savings = (current: number, target: number) => compileFinancialReport({
+      transactions: [], monthlyBudgets: [], categoryLimits: [],
+      savingsGoals: [{ id: 'g', user_id: 'user-1', name: 'Laptop', current_amount: current, target_amount: target, deadline: null, created_at: '', updated_at: '' }],
+    }, { preset: 'last_3_months', startDate: '2026-05-01', endDate: '2026-07-31', categoryId: null, reportType: 'multi_month' }).savings;
+    expect(savings(999.99, 1000)).toMatchObject({ percentage: 99.99, progressPercentage: 99.99, remaining: 0.01 });
+    expect(savings(1000, 1000)).toMatchObject({ percentage: 100, progressPercentage: 100, remaining: 0 });
+    expect(savings(333.33, 1000).percentage).toBe(33.33);
+  });
+
   test('rounds currency consistently for Malaysian display', () => {
     expect(formatReportMoney(1234.505)).toBe('RM 1,234.51');
   });

@@ -180,6 +180,13 @@ describe('savings milestone crossings', () => {
     expect(getCrossedSavingsMilestones(800, 700, 1000)).toEqual([]);
   });
 
+  it('counts a milestone only when it is really reached, to the sen', () => {
+    expect(getCrossedSavingsMilestones(0, 25, 100.01)).toEqual([]);
+    expect(getCrossedSavingsMilestones(25, 25.01, 100.01)).toEqual([25]);
+    expect(getCrossedSavingsMilestones(0, 99.99, 100)).toEqual([25, 50, 75]);
+    expect(getCrossedSavingsMilestones(0.1, 0.3, 0.3)).toEqual([50, 75, 100]);
+  });
+
   it('rejects a non-positive target', () => {
     expect(getCrossedSavingsMilestones(0, 100, 0)).toEqual([]);
   });

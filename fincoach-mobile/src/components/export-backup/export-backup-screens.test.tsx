@@ -16,7 +16,7 @@ const fx = vi.hoisted(() => ({
   fetchBackups: vi.fn(), fetchBackup: vi.fn(), finishDeletion: vi.fn(), unlink: vi.fn(), print: vi.fn(), writeFile: vi.fn(), reconcile: vi.fn(), updatePreference: vi.fn(), refreshProfile: vi.fn(),
   createExport: vi.fn(), updateExport: vi.fn(), contents: vi.fn(), source: vi.fn(),
   deleteBackup: vi.fn(), downloadBackup: vi.fn(), backUp: vi.fn(), openBackup: vi.fn(), repairLinks: vi.fn(),
-  inUse: vi.fn(), tidyUp: vi.fn(),
+  inUse: vi.fn(), tidyUp: vi.fn(), noteRestore: vi.fn(),
   dialog: vi.fn(), share: vi.fn(), files: new Map<string, string>(),
   router: { back: vi.fn(), push: vi.fn(), replace: vi.fn(), canGoBack: vi.fn(() => true) },
   listeners: new Map<string, Listener[]>(),
@@ -54,6 +54,7 @@ vi.mock('@/lib/auth-context', () => ({ useAuth: () => ({
 }) }));
 vi.mock('@/lib/backup-orchestrator', () => ({ performCloudBackup: fx.backUp, removeLostPhotoLinks: fx.unlink, downloadAndValidateBackup: fx.openBackup, repairMissingAttachments: fx.repairLinks }));
 vi.mock('expo-crypto', () => ({}));
+vi.mock('@/lib/savings-attempts', () => ({ markRestored: fx.noteRestore }));
 vi.mock('@/lib/backup-repair', async (original) => ({ ...await original<typeof import('@/lib/backup-repair')>(), removeReplacedPhotos: fx.tidyUp }));
 vi.mock('@/lib/export-backup', () => ({
   createDataExport: fx.createExport, fetchBackups: fx.fetchBackups, fetchExportSourceData: fx.source,
@@ -430,6 +431,19 @@ test('S16 a restore is refused while this phone is still making a backup', async
   expect(lastDialog()).toEqual(['Restore blocked', expect.stringContaining('still running on this phone')]);
   running.resolve();
   await job;
+});
+
+test.each([
+  ['is done', () => {}, 1],
+  ['may be done', () => vi.mocked(restoreFinancialBackup).mockRejectedValueOnce(new RestoreOutcomeUnknownError()), 1],
+  ['was refused', () => vi.mocked(restoreFinancialBackup).mockRejectedValueOnce({ code: '23514', message: 'refused' }), 0],
+])('unconfirmed savings are told about a restore that %s', async (_, outcome, told) => {
+  await openRestore();
+  outcome();
+  await pressReview();
+  await pressDialog('Restore backup');
+  expect(restoreFinancialBackup).toHaveBeenCalledOnce();
+  expect(fx.noteRestore).toHaveBeenCalledTimes(told);
 });
 
 test('S06 after a lost reply nothing is restored again without a new review and confirmation', async () => {
